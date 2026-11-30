@@ -72,8 +72,13 @@ export const BecomeAMakerPage: React.FC = () => {
       if (!currentUser?.id && !currentUser?.email) return;
       setLoadingApp(true);
       try {
+        const sessionRes = await supabase.auth.getSession().catch(() => null);
+        const token = sessionRes?.data?.session?.access_token;
+        const headers: Record<string, string> = {};
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+
         const queryParam = currentUser?.id ? `userId=${currentUser.id}` : `email=${currentUser.email}`;
-        const res = await fetch(`/api/maker-applications?${queryParam}`);
+        const res = await fetch(`/api/maker-applications?${queryParam}`, { headers });
         if (res.ok) {
           const json = await res.json();
           if (json.applications && json.applications.length > 0) {

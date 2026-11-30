@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Clock, ShieldAlert, ArrowLeft, Mail, LogOut, Sparkles, CheckCircle2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { maskEmail } from '../types';
+import { SEO } from '../components/SEO';
 
 export const PendingApprovalPage: React.FC = () => {
   const navigate = useNavigate();
@@ -10,6 +11,12 @@ export const PendingApprovalPage: React.FC = () => {
 
   return (
     <div className="min-h-[80vh] py-12 px-4 sm:px-6 lg:px-8 max-w-2xl mx-auto flex flex-col justify-center items-center text-center">
+      <SEO
+        title="Account Approval Status | ArtisansKart"
+        description="Account review status on ArtisansKart."
+        canonicalPath="/pending-approval"
+        noIndex
+      />
       <div className="bg-white rounded-3xl border border-[#e7e0d8] shadow-xl p-8 sm:p-10 w-full space-y-6">
         {/* Status Icon */}
         <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto shadow-xs">

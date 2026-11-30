@@ -44,9 +44,14 @@ export const OrderTrackingPage: React.FC = () => {
     let localMatch: Order | undefined;
 
     try {
-      // 1. Query central server order store first
+      // 1. Query central server order store first (attach token when signed in so full details render)
       try {
-        const serverRes = await fetch(`/api/orders/${encodeURIComponent(cleanRef)}`);
+        const sessionRes = await supabase.auth.getSession().catch(() => null);
+        const token = sessionRes?.data?.session?.access_token;
+        const headers: Record<string, string> = {};
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+
+        const serverRes = await fetch(`/api/orders/${encodeURIComponent(cleanRef)}`, { headers });
         if (serverRes.ok) {
           const serverData = await serverRes.json();
           if (serverData.order) {

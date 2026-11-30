@@ -41,6 +41,7 @@ import { Product, HeroContent, UserAccount, UserRole, UserStatus, OrderStatus, O
 import { ImageUploader } from '../components/ImageUploader';
 import { MultiImageUploader } from '../components/MultiImageUploader';
 import {
+  supabase,
   uploadImageToBucket,
   fetchAllMakerApplications,
   reviewMakerApplication,
@@ -53,6 +54,7 @@ import {
   UserProfile,
 } from '../services/supabase';
 import { updateOrderStatusWithLifecycle } from '../services/ecommerce';
+import { SEO } from '../components/SEO';
 
 export const AdminPortalPage: React.FC = () => {
   const {
@@ -312,7 +314,15 @@ export const AdminPortalPage: React.FC = () => {
     setIsTestingNimbus(true);
     setNimbusTestResult(null);
     try {
-      const res = await fetch('/api/shipping/test-nimbuspost-auth', { method: 'POST' });
+      const sessionRes = await supabase.auth.getSession().catch(() => null);
+      const token = sessionRes?.data?.session?.access_token;
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
+      const res = await fetch('/api/shipping/test-nimbuspost-auth', {
+        method: 'POST',
+        headers,
+      });
       const data = await res.json();
       setNimbusTestResult({ success: Boolean(data.success), message: data.message });
       if (data.status) setShippingStatus(data.status);
@@ -329,7 +339,7 @@ export const AdminPortalPage: React.FC = () => {
     category: 'Clay Crafts',
     price: 349,
     maker: '',
-    cls: 'Class 10',
+    cls: 'Artisan Series',
     school: '',
     image: 'https://images.pexels.com/photos/35473885/pexels-photo-35473885.jpeg?auto=compress&cs=tinysrgb&w=800',
     stock: 'In Stock • Made to order',
@@ -425,7 +435,7 @@ export const AdminPortalPage: React.FC = () => {
         subhead:
           'Discover one-of-a-kind crochet pieces, pottery, hand-painted art, jewelry & decorative crafts made with heart by independent creators, homemakers, and skilled artisans.',
         mainImage:
-          'https://images.unsplash.com/photo-1584589167171-541ce45f1eea?auto=format&fit=crop&w=1200&q=80',
+          'https://images.pexels.com/photos/35473885/pexels-photo-35473885.jpeg?auto=compress&cs=tinysrgb&w=1200',
         leftImage:
           'https://images.pexels.com/photos/34387792/pexels-photo-34387792.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940',
         rightImage:
@@ -488,7 +498,7 @@ export const AdminPortalPage: React.FC = () => {
         price: 349,
         maker: '',
         makerId: '',
-        cls: 'Class 10',
+        cls: 'Artisan Series',
         school: '',
         image: '',
         images: [],
@@ -599,6 +609,12 @@ export const AdminPortalPage: React.FC = () => {
 
   return (
     <div className="max-w-7xl mx-auto px-4 md:px-8 py-10 min-h-screen space-y-8">
+      <SEO
+        title="Admin Control Center | ArtisansKart"
+        description="Restricted ArtisansKart administrative control panel."
+        canonicalPath="/admin"
+        noIndex
+      />
       {/* Header */}
       <div className="bg-slate-900 text-white rounded-3xl p-6 md:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 shadow-xl border border-slate-800">
         <div>

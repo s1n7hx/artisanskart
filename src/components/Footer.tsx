@@ -1,11 +1,11 @@
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Instagram, Facebook, Youtube, Heart, Sparkles, ShieldCheck } from 'lucide-react';
+import { Mail, ShieldCheck, ArrowUpRight, Sparkles } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
 export const Footer: React.FC = () => {
   const navigate = useNavigate();
-  const { setActiveCategory, currentUser, userRole, makerEarningPercent } = useApp();
+  const { setActiveCategory, currentUser, userRole } = useApp();
 
   const handleCategoryClick = (category: string) => {
     setActiveCategory(category);
@@ -13,96 +13,70 @@ export const Footer: React.FC = () => {
 
   return (
     <footer className="bg-[#1E293B] text-white/80 px-6 md:px-10 py-14 mt-16 border-t border-slate-800">
-      <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-10">
-        {/* Brand info */}
-        <div className="lg:col-span-2">
+      <div className="max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-10">
+        {/* Brand Overview */}
+        <div className="lg:col-span-2 space-y-4">
           <Link to="/" className="inline-flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl overflow-hidden bg-white border border-slate-700 shadow-sm flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl overflow-hidden bg-white border border-slate-700 flex items-center justify-center shrink-0">
               <img
                 src="/assets/aistudio/Elegant_Copper_Ribbon_Monogram_A_be868c52.png"
-                alt="ArtisansKart Logo"
+                alt="ArtisansKart"
                 className="w-full h-full object-cover"
               />
             </div>
-            <p className="text-xl font-extrabold text-white tracking-tight">
+            <span className="font-display text-xl font-bold text-white tracking-tight">
               ArtisansKart<span className="text-[#C85A32]">.in</span>
-            </p>
+            </span>
           </Link>
-          <p className="text-sm mt-3 text-white/60 max-w-sm leading-relaxed">
-            A conscious marketplace empowering independent creators, homemakers, and skilled artisans with a fair {makerEarningPercent}% earnings model, eco-friendly delivery, and nationwide recognition.
+          <p className="text-sm text-white/65 max-w-sm leading-relaxed">
+            India&apos;s marketplace for independent handmade creators — connecting small-batch potters, crochet artists, painters, and makers directly with buyers across India.
           </p>
-          <div className="flex gap-3 mt-5 text-white/70">
+          <div className="flex flex-wrap gap-3 pt-1">
             <a
-              href="#instagram"
-              className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center hover:bg-[#C85A32] hover:text-white transition"
-              aria-label="Instagram"
+              href="mailto:hello@artisanskart.in"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#E6A373] hover:text-white transition"
             >
-              <Instagram className="w-4 h-4" />
+              <Mail className="w-3.5 h-3.5" />
+              hello@artisanskart.in
             </a>
-            <a
-              href="#facebook"
-              className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center hover:bg-[#C85A32] hover:text-white transition"
-              aria-label="Facebook"
+            <span className="text-white/25">·</span>
+            <Link
+              to="/contact"
+              className="inline-flex items-center gap-1 text-xs font-medium text-white/80 hover:text-white transition"
             >
-              <Facebook className="w-4 h-4" />
-            </a>
-            <a
-              href="#youtube"
-              className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center hover:bg-[#C85A32] hover:text-white transition"
-              aria-label="Youtube"
-            >
-              <Youtube className="w-4 h-4" />
-            </a>
+              Support Center <ArrowUpRight className="w-3.5 h-3.5" />
+            </Link>
           </div>
         </div>
 
-        {/* Shop Collections */}
+        {/* Shop Craft */}
         <div>
-          <p className="font-semibold text-white mb-3 text-sm uppercase tracking-wide">
+          <p className="font-semibold text-white mb-3 text-xs uppercase tracking-wider">
             Shop Craft
           </p>
-          <ul className="space-y-2 text-sm text-white/60">
+          <ul className="space-y-2.5 text-sm text-white/65">
             <li>
-              <Link
-                to="/marketplace"
-                onClick={() => handleCategoryClick('Clay Crafts')}
-                className="hover:text-white transition"
-              >
-                Clay Crafts
+              <Link to="/marketplace" onClick={() => handleCategoryClick('Crochet')} className="hover:text-white transition">
+                Crochet Creations
               </Link>
             </li>
             <li>
-              <Link
-                to="/marketplace"
-                onClick={() => handleCategoryClick('Hand-painted Cards')}
-                className="hover:text-white transition"
-              >
+              <Link to="/marketplace" onClick={() => handleCategoryClick('Clay Crafts')} className="hover:text-white transition">
+                Clay Crafts &amp; Pottery
+              </Link>
+            </li>
+            <li>
+              <Link to="/marketplace" onClick={() => handleCategoryClick('Hand-painted Cards')} className="hover:text-white transition">
                 Hand-painted Cards
               </Link>
             </li>
             <li>
-              <Link
-                to="/marketplace"
-                onClick={() => handleCategoryClick('Accessories')}
-                className="hover:text-white transition"
-              >
-                Accessories
+              <Link to="/marketplace" onClick={() => handleCategoryClick('Accessories')} className="hover:text-white transition">
+                Jewelry &amp; Accessories
               </Link>
             </li>
             <li>
-              <Link
-                to="/marketplace"
-                onClick={() => handleCategoryClick('Keychains')}
-                className="hover:text-white transition"
-              >
-                Keychains
-              </Link>
-            </li>
-            <li>
-              <Link
-                to="/collections"
-                className="text-[#E6A373] hover:text-white font-medium transition"
-              >
+              <Link to="/collections" className="text-[#E6A373] hover:text-white font-medium transition">
                 Browse Curated Sets &rarr;
               </Link>
             </li>
@@ -111,28 +85,27 @@ export const Footer: React.FC = () => {
 
         {/* For Independent Makers */}
         <div>
-          <p className="font-semibold text-white mb-3 text-sm uppercase tracking-wide">
-            Independent Makers
+          <p className="font-semibold text-white mb-3 text-xs uppercase tracking-wider">
+            Makers &amp; Community
           </p>
-          <ul className="space-y-2 text-sm text-white/60">
+          <ul className="space-y-2.5 text-sm text-white/65">
+            <li>
+              <Link to="/makers" className="hover:text-white transition">
+                Creator Directory
+              </Link>
+            </li>
             <li>
               <Link to="/how-it-works" className="hover:text-white transition">
-                How Payouts Work
+                How Maker Pricing Works
               </Link>
             </li>
             <li>
               <button
                 type="button"
-                onClick={() => {
-                  if (!currentUser) {
-                    navigate('/login?redirectTo=/become-a-maker');
-                  } else {
-                    navigate('/become-a-maker');
-                  }
-                }}
-                className="hover:text-white transition text-left cursor-pointer flex items-center gap-1 text-[#E6A373]"
+                onClick={() => navigate(currentUser ? '/become-a-maker' : '/login?redirectTo=/become-a-maker')}
+                className="hover:text-white transition text-left cursor-pointer inline-flex items-center gap-1 text-[#E6A373]"
               >
-                <Sparkles className="w-3.5 h-3.5" /> Sell Your Crafts
+                <Sparkles className="w-3.5 h-3.5" /> Apply as a Maker
               </button>
             </li>
             {(userRole === 'maker' || userRole === 'admin' || userRole === 'master_admin') && (
@@ -144,78 +117,63 @@ export const Footer: React.FC = () => {
             )}
             <li>
               <Link to="/about" className="hover:text-white transition">
-                Our Fair-Trade Pledge
-              </Link>
-            </li>
-          </ul>
-        </div>
-
-        {/* Company & Support */}
-        <div>
-          <p className="font-semibold text-white mb-3 text-sm uppercase tracking-wide">
-            Connect
-          </p>
-          <ul className="space-y-2 text-sm text-white/60">
-            <li>
-              <Link to="/about" className="hover:text-white transition">
-                About Us
-              </Link>
-            </li>
-            <li>
-              <Link to="/how-it-works" className="hover:text-white transition">
-                The 5-Step Process
-              </Link>
-            </li>
-            <li>
-              <Link to="/collections" className="hover:text-white transition">
-                Curated Collections
-              </Link>
-            </li>
-            <li>
-              <Link to="/contact" className="hover:text-white transition">
-                Contact &amp; Departments
+                About ArtisansKart
               </Link>
             </li>
             {(userRole === 'admin' || userRole === 'master_admin') && (
               <li>
-                <Link
-                  to="/admin"
-                  className="text-left text-[#E6A373] hover:text-white transition flex items-center gap-1.5 font-medium"
-                >
+                <Link to="/admin" className="text-[#E6A373] hover:text-white transition inline-flex items-center gap-1.5 font-medium">
                   <ShieldCheck className="w-3.5 h-3.5 text-[#C85A32]" />
-                  <span>Admin Portal &amp; CMS</span>
+                  <span>Admin CMS</span>
                 </Link>
               </li>
             )}
-            <li className="pt-3 text-xs border-t border-slate-800/80 mt-2 space-y-2">
-              <div>
-                <span className="block text-white/90 font-medium">Support &amp; Buyer Inquiries:</span>
-                <a
-                  href="mailto:hello@artisanskart.in"
-                  className="text-[#E6A373] hover:underline break-all transition font-medium"
-                >
-                  hello@artisanskart.in
-                </a>
-              </div>
-              <div>
-                <span className="block text-white/90 font-medium">Studio &amp; Guild Partnerships:</span>
-                <a
-                  href="mailto:partners@artisanskart.in"
-                  className="text-[#E6A373] hover:underline break-all transition font-medium"
-                >
-                  partners@artisanskart.in
-                </a>
-              </div>
+          </ul>
+        </div>
+
+        {/* Help & Trust Policies */}
+        <div>
+          <p className="font-semibold text-white mb-3 text-xs uppercase tracking-wider">
+            Customer Care &amp; Policies
+          </p>
+          <ul className="space-y-2.5 text-sm text-white/65">
+            <li>
+              <Link to="/track" className="hover:text-white transition text-white/90 font-medium">
+                Track Your Order
+              </Link>
+            </li>
+            <li>
+              <Link to="/shipping-policy" className="hover:text-white transition">
+                Shipping Policy
+              </Link>
+            </li>
+            <li>
+              <Link to="/returns-refund-policy" className="hover:text-white transition">
+                Returns &amp; Refunds
+              </Link>
+            </li>
+            <li>
+              <Link to="/cancellation-policy" className="hover:text-white transition">
+                Cancellation Policy
+              </Link>
+            </li>
+            <li>
+              <Link to="/privacy-policy" className="hover:text-white transition">
+                Privacy Policy
+              </Link>
+            </li>
+            <li>
+              <Link to="/terms-and-conditions" className="hover:text-white transition">
+                Terms &amp; Conditions
+              </Link>
             </li>
           </ul>
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto border-t border-slate-800 mt-12 pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-white/40">
-        <p>© 2026 ArtisansKart.in — Empowering handmade creativity and independent artisans across India.</p>
-        <p className="flex items-center gap-1">
-          Crafted with <Heart className="w-3.5 h-3.5 text-[#C85A32] fill-[#C85A32]" /> for independent creators &amp; artisans
-        </p>
+      <div className="max-w-7xl mx-auto border-t border-slate-800 mt-12 pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-white/50">
+        <p>© 2026 ArtisansKart.in — India&apos;s Marketplace for Independent Handmade Creators.</p>
+        <p>Secure payments powered by Razorpay · Tracked dispatch across India via NimbusPost.</p>
       </div>
     </footer>
   );

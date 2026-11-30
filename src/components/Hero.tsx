@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BadgeCheck, ShoppingBasket, PencilRuler, Flame, Edit2, Sparkles } from 'lucide-react';
+import { BadgeCheck, ShoppingBasket, PencilRuler, Flame, Edit2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
 interface HeroProps {
@@ -7,19 +7,28 @@ interface HeroProps {
   onOpenMakerSignup: () => void;
 }
 
+const FALLBACK_HERO_SVG =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1000" viewBox="0 0 800 1000"><rect width="800" height="1000" fill="#F2ECE4"/><circle cx="400" cy="460" r="110" fill="#E2D5C5"/><text x="400" y="640" text-anchor="middle" font-family="serif" font-size="28" fill="#64748B">ArtisansKart Studio</text></svg>`
+  );
+
 export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSignup }) => {
-  const { heroContent, isHeroLoaded, animationSettings, setIsWpModalOpen, userRole, makerEarningPercent } = useApp();
+  const {
+    heroContent,
+    isHeroLoaded,
+    animationSettings,
+    setIsWpModalOpen,
+    userRole,
+    products,
+    marketplaceStats,
+  } = useApp();
+
   const stageRef = useRef<HTMLDivElement>(null);
   const mainElRef = useRef<HTMLDivElement>(null);
   const leftElRef = useRef<HTMLDivElement>(null);
   const rightElRef = useRef<HTMLDivElement>(null);
-  const statsSectionRef = useRef<HTMLDivElement>(null);
 
-  const [statEarnings, setStatEarnings] = useState(0);
-  const [statHandmade, setStatHandmade] = useState(0);
-  const [statVerified, setStatVerified] = useState(0);
-
-  // Authoritative Hero Image Loading & Anti-Flash State
   const [mainLoaded, setMainLoaded] = useState(false);
   const [leftLoaded, setLeftLoaded] = useState(false);
   const [rightLoaded, setRightLoaded] = useState(false);
@@ -43,7 +52,6 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
     }
   }, [heroContent.mainImage, heroContent.leftImage, heroContent.rightImage]);
 
-  // Magnet effect - respects animationSettings.enableMagnet
   useEffect(() => {
     if (!animationSettings.enableMagnet) return;
 
@@ -68,15 +76,15 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
       if (dist < maxDist) {
         active = true;
         mainEl.style.transition = 'transform .25s ease-out';
-        mainEl.style.transform = `translate3d(${dx / 18}px, ${dy / 18}px, 0)`;
+        mainEl.style.transform = `translate3d(${dx / 22}px, ${dy / 22}px, 0)`;
 
         if (leftEl) {
           leftEl.style.transition = 'transform .3s ease-out';
-          leftEl.style.transform = `translate3d(${-dx / 12}px, ${-dy / 12}px, 0) rotate(-5deg)`;
+          leftEl.style.transform = `translate3d(${-dx / 15}px, ${-dy / 15}px, 0) rotate(-4deg)`;
         }
         if (rightEl) {
           rightEl.style.transition = 'transform .3s ease-out';
-          rightEl.style.transform = `translate3d(${dx / 10}px, ${-dy / 14}px, 0) rotate(5deg)`;
+          rightEl.style.transform = `translate3d(${dx / 14}px, ${-dy / 16}px, 0) rotate(4deg)`;
         }
       } else if (active) {
         active = false;
@@ -84,11 +92,11 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
         mainEl.style.transform = 'translate3d(0,0,0)';
         if (leftEl) {
           leftEl.style.transition = 'transform .6s ease-in-out';
-          leftEl.style.transform = 'translate3d(0,0,0) rotate(-6deg)';
+          leftEl.style.transform = 'translate3d(0,0,0) rotate(-5deg)';
         }
         if (rightEl) {
           rightEl.style.transition = 'transform .6s ease-in-out';
-          rightEl.style.transform = 'translate3d(0,0,0) rotate(6deg)';
+          rightEl.style.transform = 'translate3d(0,0,0) rotate(5deg)';
         }
       }
     };
@@ -97,67 +105,12 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
     return () => window.removeEventListener('mousemove', handleMouseMove);
   }, [animationSettings.enableMagnet]);
 
-  // Stat counters animation
-  useEffect(() => {
-    let animated = false;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting && !animated) {
-            animated = true;
-
-            // Direct Maker Share count up to makerEarningPercent
-            let curEarnings = 0;
-            const target = makerEarningPercent || 65;
-            const iv1 = setInterval(() => {
-              curEarnings += 2;
-              if (curEarnings >= target) {
-                curEarnings = target;
-                clearInterval(iv1);
-              }
-              setStatEarnings(curEarnings);
-            }, 30);
-
-            // Handcrafted & On-Demand count up to 100%
-            let curHandmade = 0;
-            const iv2 = setInterval(() => {
-              curHandmade += 3;
-              if (curHandmade >= 100) {
-                curHandmade = 100;
-                clearInterval(iv2);
-              }
-              setStatHandmade(curHandmade);
-            }, 30);
-
-            // Verified Campus Artisans count up to 100%
-            let curVerified = 0;
-            const iv3 = setInterval(() => {
-              curVerified += 3;
-              if (curVerified >= 100) {
-                curVerified = 100;
-                clearInterval(iv3);
-              }
-              setStatVerified(curVerified);
-            }, 30);
-          }
-        });
-      },
-      { threshold: 0.3 }
-    );
-
-    if (statsSectionRef.current) {
-      observer.observe(statsSectionRef.current);
-    }
-    return () => observer.disconnect();
-  }, []);
-
-  // Storefront protection: guarantee "Students," or "Crafted by Students" or "Loved by You" NEVER renders
   const rawH1 = heroContent.headlineLine1 || '';
   const rawH2 = heroContent.headlineLine2 || '';
   const rawH3 = heroContent.headlineLine3 || '';
 
   const combined = `${rawH1} ${rawH2} ${rawH3}`.toLowerCase();
-  const isOldStudentHeadline =
+  const isLegacyHeadline =
     combined.includes('student') ||
     combined.includes('crafted by') ||
     combined.includes('loved by') ||
@@ -173,9 +126,9 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
       .replace(/campus/gi, 'Studio')
       .replace(/college/gi, 'Guild');
 
-  const displayH1 = isOldStudentHeadline ? 'Made by Creators.' : sanitizeLine(rawH1);
-  const displayH2 = isOldStudentHeadline ? 'Chosen by You.' : sanitizeLine(rawH2);
-  const displayH3 = isOldStudentHeadline ? '' : sanitizeLine(rawH3);
+  const displayH1 = isLegacyHeadline ? 'Made by Creators.' : sanitizeLine(rawH1);
+  const displayH2 = isLegacyHeadline ? 'Chosen by You.' : sanitizeLine(rawH2);
+  const displayH3 = isLegacyHeadline ? '' : sanitizeLine(rawH3);
 
   const displayBadge = (heroContent.badgeText || '')
     .replace(/students?/gi, 'Artisans')
@@ -185,24 +138,33 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
     .replace(/students?/gi, 'independent creators')
     .replace(/campus/gi, 'artisan studio');
 
-  return (
-    <section id="home" className="relative min-h-[92vh] flex flex-col justify-center overflow-hidden px-4 md:px-10 pt-10 pb-16">
-      <div className="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_20%_20%,rgba(200,90,50,0.10),transparent_45%),radial-gradient(circle_at_80%_70%,rgba(138,154,134,0.16),transparent_50%)]" />
+  // Strict factual counts derived from live catalog/backend stats
+  const liveCatalogCount =
+    marketplaceStats?.publishedProductsCount && marketplaceStats.publishedProductsCount > 0
+      ? marketplaceStats.publishedProductsCount
+      : products.length;
+  const liveStudiosCount = marketplaceStats?.activeMakersCount || 0;
 
-      <div className="max-w-7xl mx-auto w-full grid md:grid-cols-2 gap-10 items-center">
+  return (
+    <section
+      id="home"
+      className="relative flex flex-col justify-center overflow-hidden px-4 md:px-10 pt-8 pb-14 md:py-16"
+    >
+      <div className="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_18%_22%,rgba(200,90,50,0.08),transparent_44%),radial-gradient(circle_at_82%_75%,rgba(138,154,134,0.14),transparent_48%)]" />
+
+      <div className="max-w-7xl mx-auto w-full grid md:grid-cols-2 gap-10 lg:gap-14 items-center">
         <div>
-          <div className="fade-in inline-flex items-center gap-2 badge-sage px-4 py-1.5 rounded-full text-xs font-semibold mb-6">
-            <BadgeCheck className="w-3.5 h-3.5" /> {displayBadge}
+          <div className="fade-in visible inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#5c6a58] mb-5">
+            <BadgeCheck className="w-4 h-4 text-[#C85A32]" />
+            <span>{displayBadge || 'India’s Marketplace for Independent Handmade Creators'}</span>
           </div>
-          <h1
-            className="fade-in hero-heading font-black uppercase leading-[0.95] tracking-tight text-[13vw] md:text-[4.2vw]"
-            style={{ transitionDelay: '120ms' }}
-          >
+
+          <h1 className="hero-heading font-display font-bold leading-[1.03] tracking-tight text-4xl sm:text-5xl lg:text-6xl text-[#1E293B]">
             {displayH1}
             {displayH2 && (
               <>
                 <br />
-                {displayH2}
+                <span className="text-[#C85A32]">{displayH2}</span>
               </>
             )}
             {displayH3 && (
@@ -212,58 +174,64 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
               </>
             )}
           </h1>
-          <p
-            className="fade-in mt-6 max-w-md text-slate-600 font-light text-base md:text-lg"
-            style={{ transitionDelay: '250ms' }}
-          >
+
+          <p className="mt-5 max-w-lg text-slate-600 font-normal text-base md:text-lg leading-relaxed">
             {displaySubhead}
           </p>
-          <div className="fade-in mt-8 flex flex-wrap items-center gap-3" style={{ transitionDelay: '350ms' }}>
+
+          <div className="mt-8 flex flex-wrap items-center gap-3">
             <button
+              type="button"
               onClick={onExploreMarketplace}
-              className="btn-terracotta font-semibold px-7 py-3.5 rounded-full text-sm md:text-base flex items-center gap-2 cursor-pointer shadow-xs"
+              className="btn-terracotta font-semibold px-7 py-3.5 rounded-xl text-sm md:text-base flex items-center gap-2 cursor-pointer shadow-xs"
             >
-              <ShoppingBasket className="w-4 h-4" /> Explore Marketplace
+              <ShoppingBasket className="w-4 h-4" />
+              <span>Shop Handmade</span>
             </button>
             <button
+              type="button"
               onClick={onOpenMakerSignup}
-              className="font-semibold px-7 py-3.5 rounded-full text-sm md:text-base border-2 border-[#1E293B]/20 hover:bg-[#1E293B]/5 flex items-center gap-2 cursor-pointer transition"
+              className="font-semibold px-7 py-3.5 rounded-xl text-sm md:text-base border-2 border-[#1E293B]/20 text-[#1E293B] hover:bg-[#1E293B]/5 flex items-center gap-2 cursor-pointer transition"
             >
-              <PencilRuler className="w-4 h-4" /> Become a Maker
+              <PencilRuler className="w-4 h-4" />
+              <span>Become a Maker</span>
             </button>
             {(userRole === 'admin' || userRole === 'master_admin') && (
               <button
+                type="button"
                 onClick={() => setIsWpModalOpen(true)}
                 title="Customize photos, text and animations"
-                className="text-xs text-slate-500 hover:text-[#C85A32] flex items-center gap-1.5 px-3 py-2 rounded-full border border-dashed border-[#E7E0D8] hover:border-[#C85A32] transition bg-white/50 cursor-pointer"
+                className="text-xs text-slate-500 hover:text-[#C85A32] flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-dashed border-[#E7E0D8] hover:border-[#C85A32] transition bg-white/70 cursor-pointer"
               >
-                <Edit2 className="w-3 h-3" /> Customize Photos &amp; Motion
+                <Edit2 className="w-3.5 h-3.5" />
+                <span>Edit Hero</span>
               </button>
             )}
           </div>
 
-          <div
-            ref={statsSectionRef}
-            className="fade-in mt-10 flex flex-wrap gap-6 md:gap-10"
-            style={{ transitionDelay: '450ms' }}
-          >
+          {/* Grounded Marketplace Facts */}
+          <div className="mt-10 pt-7 border-t border-[#e7e0d8] grid grid-cols-3 gap-4 max-w-lg">
             <div>
-              <p className="text-3xl md:text-4xl font-black text-[#C85A32]">
-                <span id="statEarnings">{statEarnings}</span>%
+              <p className="text-2xl sm:text-3xl font-black text-[#C85A32] tabular-nums">90%</p>
+              <p className="text-xs text-slate-500 font-medium mt-0.5 leading-snug">
+                Of Agreed Base Price to Makers
               </p>
-              <p className="text-xs md:text-sm text-slate-500 font-medium">Direct Maker Share</p>
             </div>
             <div>
-              <p className="text-3xl md:text-4xl font-black text-[#8A9A86]">
-                <span id="statHandmade">{statHandmade}</span>%
+              <p className="text-2xl sm:text-3xl font-black text-[#1E293B] tabular-nums">
+                {liveCatalogCount > 0 ? liveCatalogCount : 'Curated'}
               </p>
-              <p className="text-xs md:text-sm text-slate-500 font-medium">Made to Order</p>
+              <p className="text-xs text-slate-500 font-medium mt-0.5 leading-snug">
+                Live Handmade Pieces
+              </p>
             </div>
             <div>
-              <p className="text-3xl md:text-4xl font-black text-[#1E293B]">
-                <span id="statVerified">{statVerified}</span>%
+              <p className="text-2xl sm:text-3xl font-black text-[#5c6a58] tabular-nums">
+                {liveStudiosCount > 0 ? liveStudiosCount : 'Pan-India'}
               </p>
-              <p className="text-xs md:text-sm text-slate-500 font-medium">Verified Independent Artisans</p>
+              <p className="text-xs text-slate-500 font-medium mt-0.5 leading-snug">
+                {liveStudiosCount > 0 ? 'Active Creator Studios' : 'Courier Delivery'}
+              </p>
             </div>
           </div>
         </div>
@@ -272,110 +240,100 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
         <div
           ref={stageRef}
           id="heroCollageStage"
-          className="relative h-[430px] sm:h-[480px] md:h-[540px] flex items-center justify-center group overflow-hidden max-w-full"
+          className="relative h-[410px] sm:h-[460px] md:h-[520px] flex items-center justify-center group overflow-hidden max-w-full"
         >
-          {/* Decorative rotating ambient orbit ring */}
-          <div className="absolute w-[310px] sm:w-[380px] md:w-[440px] h-[310px] sm:h-[380px] md:h-[440px] rounded-full border-2 border-dashed border-[#C85A32]/25 pointer-events-none animate-[spin_45s_linear_infinite]" />
+          <div className="absolute w-[300px] sm:w-[370px] md:w-[430px] h-[300px] sm:h-[370px] md:h-[430px] rounded-full border border-dashed border-[#C85A32]/25 pointer-events-none" />
 
-          {/* Top-Left Aligned Satellite Picture (Hand-Painted Art) */}
+          {/* Top-Left Satellite */}
           <div
             ref={leftElRef}
             id="magnetHeroLeft"
-            className="magnet-el fade-in absolute top-2 left-1 sm:left-4 md:left-2 z-20 w-[135px] sm:w-[165px] md:w-[190px] h-[155px] sm:h-[185px] md:h-[210px] rounded-2xl overflow-hidden shadow-xl border-4 border-white/95 -rotate-6 hover:rotate-0 transition-transform duration-500 group/left bg-slate-100"
-            style={{ transitionDelay: '550ms' }}
+            className="magnet-el absolute top-4 left-2 sm:left-5 md:left-2 z-20 w-[130px] sm:w-[160px] md:w-[185px] h-[150px] sm:h-[180px] md:h-[205px] rounded-2xl overflow-hidden shadow-lg border-4 border-white -rotate-5 hover:rotate-0 transition-transform duration-500 bg-slate-100"
           >
             {(!leftLoaded || !isHeroLoaded) && (
-              <div className="absolute inset-0 bg-gradient-to-r from-slate-200 via-slate-100 to-slate-200 animate-pulse z-0" />
+              <div className="absolute inset-0 bg-[#f2ece4] animate-pulse z-0" />
             )}
             <img
-              src={heroContent.leftImage}
+              src={heroContent.leftImage || FALLBACK_HERO_SVG}
               className={`w-full h-full object-cover transition-opacity duration-500 ${
                 leftLoaded ? 'opacity-100' : 'opacity-0'
               }`}
-              alt="Ceramic painting craft"
+              alt="Hand-painted artisan studio craft"
               loading="eager"
               fetchPriority="high"
               decoding="async"
               onLoad={() => setLeftLoaded(true)}
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).src = FALLBACK_HERO_SVG;
+                setLeftLoaded(true);
+              }}
             />
-            <span className="absolute bottom-2 left-2 bg-[#1E293B]/80 backdrop-blur-md text-white text-[10px] font-semibold px-2.5 py-0.5 rounded-full z-10">
+            <span className="absolute bottom-2 left-2 bg-[#1E293B]/85 text-white text-[10px] font-semibold px-2.5 py-0.5 rounded-md z-10">
               {heroContent.leftTag}
             </span>
           </div>
 
-          {/* Center Main Studio Portrait */}
+          {/* Center Main Portrait */}
           <div
             ref={mainElRef}
             id="magnetHero"
-            className="magnet-el fade-in relative z-10 w-[220px] sm:w-[270px] md:w-[320px] h-[310px] sm:h-[370px] md:h-[420px] rounded-[2rem] overflow-hidden shadow-2xl border-4 border-white/95 group/main bg-slate-100"
-            style={{ transitionDelay: '480ms' }}
+            className="magnet-el relative z-10 w-[215px] sm:w-[265px] md:w-[315px] h-[300px] sm:h-[360px] md:h-[410px] rounded-3xl overflow-hidden shadow-2xl border-4 border-white bg-slate-100"
           >
             {(!mainLoaded || !isHeroLoaded) && (
-              <div className="absolute inset-0 bg-gradient-to-r from-slate-200 via-slate-100 to-slate-200 animate-pulse z-0" />
+              <div className="absolute inset-0 bg-[#f2ece4] animate-pulse z-0" />
             )}
             <img
-              src={heroContent.mainImage}
+              src={heroContent.mainImage || FALLBACK_HERO_SVG}
               className={`w-full h-full object-cover transition-opacity duration-500 ${
                 mainLoaded ? 'opacity-100' : 'opacity-0'
               }`}
-              alt="Artisan crafting clay art"
+              alt="Independent Indian artisan crafting original handmade goods"
               loading="eager"
               fetchPriority="high"
               decoding="async"
               onLoad={() => setMainLoaded(true)}
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).src = FALLBACK_HERO_SVG;
+                setMainLoaded(true);
+              }}
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#1E293B]/45 via-transparent to-transparent pointer-events-none" />
-            <span className="absolute bottom-3 left-3.5 text-white text-xs font-semibold tracking-wide flex items-center gap-1.5 z-10">
-              <Flame className="w-3.5 h-3.5 text-[#C85A32]" /> {heroContent.mainTag}
+            <div className="absolute inset-0 bg-gradient-to-t from-[#1E293B]/55 via-transparent to-transparent pointer-events-none" />
+            <span className="absolute bottom-3.5 left-4 text-white text-xs font-semibold tracking-wide flex items-center gap-1.5 z-10">
+              <Flame className="w-3.5 h-3.5 text-[#C85A32]" />
+              {heroContent.mainTag}
             </span>
           </div>
 
-          {/* Bottom-Right Aligned Satellite Picture (Handmade Accessories) */}
+          {/* Bottom-Right Satellite */}
           <div
             ref={rightElRef}
             id="magnetHeroRight"
-            className="magnet-el fade-in absolute bottom-2 right-1 sm:right-4 md:right-2 z-20 w-[140px] sm:w-[170px] md:w-[195px] h-[160px] sm:h-[190px] md:h-[215px] rounded-2xl overflow-hidden shadow-xl border-4 border-white/95 rotate-6 hover:rotate-0 transition-transform duration-500 group/right bg-slate-100"
-            style={{ transitionDelay: '640ms' }}
+            className="magnet-el absolute bottom-4 right-2 sm:right-5 md:right-2 z-20 w-[135px] sm:w-[165px] md:w-[190px] h-[155px] sm:h-[185px] md:h-[210px] rounded-2xl overflow-hidden shadow-lg border-4 border-white rotate-5 hover:rotate-0 transition-transform duration-500 bg-slate-100"
           >
             {(!rightLoaded || !isHeroLoaded) && (
-              <div className="absolute inset-0 bg-gradient-to-r from-slate-200 via-slate-100 to-slate-200 animate-pulse z-0" />
+              <div className="absolute inset-0 bg-[#f2ece4] animate-pulse z-0" />
             )}
             <img
-              src={heroContent.rightImage}
+              src={heroContent.rightImage || FALLBACK_HERO_SVG}
               className={`w-full h-full object-cover transition-opacity duration-500 ${
                 rightLoaded ? 'opacity-100' : 'opacity-0'
               }`}
-              alt="Handmade jewelry craft"
+              alt="Handmade wearable craft accessory"
               loading="eager"
               fetchPriority="high"
               decoding="async"
               onLoad={() => setRightLoaded(true)}
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).src = FALLBACK_HERO_SVG;
+                setRightLoaded(true);
+              }}
             />
-            <span className="absolute bottom-2 right-2 bg-[#C85A32]/90 backdrop-blur-md text-white text-[10px] font-semibold px-2.5 py-0.5 rounded-full z-10">
+            <span className="absolute bottom-2 right-2 bg-[#C85A32]/90 text-white text-[10px] font-semibold px-2.5 py-0.5 rounded-md z-10">
               {heroContent.rightTag}
             </span>
-          </div>
-
-          {/* Top-Right Verified Studio Badge */}
-          <div
-            className="fade-in absolute top-4 right-2 sm:right-6 md:right-4 z-30 glass-panel rounded-full px-3.5 py-1.5 shadow-md flex items-center gap-1.5"
-            style={{ transitionDelay: '680ms' }}
-          >
-            <span className="w-2 h-2 rounded-full bg-[#8A9A86] animate-ping" />
-            <span className="text-[11px] font-semibold text-[#1E293B]">100% Handcrafted</span>
-          </div>
-
-          {/* Bottom-Left Fair Trade Revenue Split Badge */}
-          <div
-            className="fade-in absolute bottom-5 left-2 sm:left-6 md:left-4 z-30 glass-panel rounded-2xl px-4 py-2.5 shadow-lg border border-white/80"
-            style={{ transitionDelay: '720ms' }}
-          >
-            <p className="text-[11px] text-slate-500 leading-none">Fair-Trade Split</p>
-            <p className="font-bold text-sm text-[#C85A32] mt-0.5">{makerEarningPercent}% Direct to Creator</p>
           </div>
         </div>
       </div>
     </section>
   );
 };
-

@@ -1,29 +1,38 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
-import { Sparkles, ShoppingBag, Search, Hammer, ShieldCheck, Menu, X, User } from 'lucide-react';
+import {
+  ShoppingBag,
+  Search,
+  Hammer,
+  ShieldCheck,
+  Menu,
+  X,
+  Heart,
+  User,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
 export const Navbar: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const {
     cartCount,
+    wishlistCount,
     setIsCartOpen,
-    setIsMakerSignupOpen,
     searchTerm,
     setSearchTerm,
     currentUser,
     userRole,
     setIsAuthModalOpen,
-    makerEarningPercent,
   } = useApp();
 
-  const isMaster = (currentUser?.email || '').trim().toLowerCase() === 'ssumollah@gmail.com' || userRole === 'master_admin';
+  const isMaster =
+    (currentUser?.email || '').trim().toLowerCase() === 'ssumollah@gmail.com' ||
+    userRole === 'master_admin';
   const hasAdminAccess = userRole === 'admin' || userRole === 'master_admin' || isMaster;
 
   const navigate = useNavigate();
   const location = useLocation();
 
-  // Close mobile menu automatically whenever the route changes
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [location.pathname]);
@@ -36,205 +45,102 @@ export const Navbar: React.FC = () => {
   };
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `px-3 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+    `px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
       isActive
-        ? 'bg-[#C85A32] text-white shadow-xs'
+        ? 'bg-[#C85A32] text-white'
         : 'text-[#1E293B] hover:text-[#C85A32] hover:bg-black/5'
     }`;
 
   const mobileNavLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `px-4 py-3 rounded-xl text-sm font-semibold text-left transition flex items-center justify-between touch-manipulation cursor-pointer ${
+    `min-h-[44px] px-4 py-3 rounded-xl text-sm font-semibold text-left transition flex items-center justify-between touch-manipulation cursor-pointer ${
       isActive
-        ? 'bg-[#C85A32] text-white shadow-xs'
-        : 'bg-white border border-[#e7e0d8] text-[#1E293B] hover:border-[#C85A32] active:bg-[#FAF9F6]'
+        ? 'bg-[#C85A32] text-white'
+        : 'bg-white border border-[#e7e0d8] text-[#1E293B] hover:border-[#C85A32]'
     }`;
 
   return (
-    <header className="sticky top-0 z-50 glass-panel border-b border-white/60 bg-[#FAF9F6]/95 backdrop-blur-md w-full max-w-full overflow-x-hidden">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-3 md:gap-6 w-full">
-        {/* Brand Logo */}
+    <header className="sticky top-0 z-50 glass-panel border-b border-[#e7e0d8]/80 w-full max-w-full overflow-x-clip">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+        {/* Zone 1: Brand Wordmark */}
         <NavLink
           to="/"
-          className="flex items-center gap-2 shrink-0 text-left cursor-pointer group touch-manipulation min-w-0"
+          className="flex items-center gap-2.5 shrink-0 text-left cursor-pointer group touch-manipulation min-w-0"
         >
-          <div className="w-10 h-10 rounded-xl overflow-hidden bg-white border border-[#e7e0d8] shadow-sm flex items-center justify-center shrink-0 transition-transform duration-300 group-hover:scale-105">
+          <div className="w-9 h-9 rounded-xl overflow-hidden bg-white border border-[#e7e0d8] flex items-center justify-center shrink-0">
             <img
               src="/assets/aistudio/Elegant_Copper_Ribbon_Monogram_A_be868c52.png"
-              alt="ArtisansKart Logo"
+              alt="ArtisansKart"
               className="w-full h-full object-cover"
             />
           </div>
-          <div className="leading-tight truncate">
-            <p className="font-extrabold text-lg tracking-tight truncate">
+          <div className="leading-none">
+            <span className="font-display font-bold text-lg sm:text-xl tracking-tight text-[#1E293B] block">
               ArtisansKart<span className="text-[#C85A32]">.in</span>
-            </p>
-            <span className="hidden sm:inline-block badge-sage text-[10px] px-2 py-0.5 rounded-full font-medium tracking-wide">
-              Handcrafted by Independent Artisans
+            </span>
+            <span className="hidden xl:block text-[10px] text-slate-500 font-medium tracking-wide mt-0.5">
+              Handmade by Independent Creators
             </span>
           </div>
         </NavLink>
 
-        {/* Center Search Bar (Desktop) */}
-        <div className="flex-1 max-w-xs xl:max-w-sm hidden md:block relative">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#8A9A86]" />
-          <input
-            id="searchInput"
-            type="text"
-            value={searchTerm}
-            onChange={handleSearchChange}
-            placeholder="Search crafts, makers, studios..."
-            className="w-full pl-9 pr-3 py-2 rounded-full bg-white/80 border border-[#e7e0d8] text-sm placeholder:text-slate-400 transition focus:bg-white focus:border-[#C85A32] focus:outline-hidden"
-          />
-        </div>
+        {/* Zone 2: Clean Center Navigation (5 core storefront destinations) */}
+        <nav className="hidden lg:flex items-center gap-1" aria-label="Main navigation">
+          <NavLink to="/marketplace" className={navLinkClass}>
+            Shop
+          </NavLink>
+          <NavLink to="/collections" className={navLinkClass}>
+            Collections
+          </NavLink>
+          <NavLink to="/makers" className={navLinkClass}>
+            Makers
+          </NavLink>
+          <NavLink to="/about" className={navLinkClass}>
+            Our Story
+          </NavLink>
+          <NavLink to="/track" className={navLinkClass}>
+            Track Order
+          </NavLink>
+          {(userRole === 'maker' || hasAdminAccess) && (
+            <NavLink to="/maker" className={navLinkClass}>
+              Maker Portal
+            </NavLink>
+          )}
+          {hasAdminAccess && (
+            <NavLink to="/admin" className={navLinkClass}>
+              Admin
+            </NavLink>
+          )}
+        </nav>
 
-        {/* TOP RIGHT NAVIGATION & ACTIONS */}
-        <div className="flex items-center gap-2 md:gap-3 ml-auto shrink-0">
-          {/* Desktop Nav Items */}
-          <nav className="hidden lg:flex items-center gap-1 bg-white/70 border border-[#e7e0d8] p-1 rounded-full shadow-xs">
-            <NavLink to="/" end className={navLinkClass}>
-              Home
-            </NavLink>
-            <NavLink to="/about" className={navLinkClass}>
-              About Us
-            </NavLink>
-            <NavLink to="/how-it-works" className={navLinkClass}>
-              How It Works
-            </NavLink>
-            <NavLink to="/collections" className={navLinkClass}>
-              Collections
-            </NavLink>
-            <NavLink to="/marketplace" className={navLinkClass}>
-              Marketplace
-            </NavLink>
-            <NavLink to="/contact" className={navLinkClass}>
-              Contact
-            </NavLink>
-            <NavLink to="/track" className={navLinkClass}>
-              Track Order
-            </NavLink>
-            <NavLink to="/login" className={navLinkClass}>
-              Sign In
-            </NavLink>
-            {(userRole === 'maker' || userRole === 'admin' || userRole === 'master_admin') && (
-              <NavLink
-                to="/maker"
-                className={({ isActive }) =>
-                  `px-3 py-1.5 rounded-full text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer ${
-                    isActive
-                      ? 'bg-[#1E293B] text-white shadow-xs'
-                      : 'text-[#1E293B] hover:text-[#C85A32] hover:bg-black/5'
-                  }`
-                }
-              >
-                <Hammer className="w-3.5 h-3.5 text-[#C85A32]" />
-                Maker Portal
-              </NavLink>
-            )}
-            {hasAdminAccess && (
-              <NavLink
-                to="/admin"
-                className={({ isActive }) =>
-                  `px-3 py-1.5 rounded-full text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                    isActive
-                      ? 'bg-[#C85A32] text-white shadow-xs'
-                      : 'text-slate-700 hover:text-[#C85A32] hover:bg-black/5'
-                  }`
-                }
-              >
-                <ShieldCheck className="w-3.5 h-3.5 text-[#C85A32]" />
-                Admin
-              </NavLink>
-            )}
-          </nav>
-
-          {/* Medium Screen Nav Quick Links */}
-          <div className="hidden md:flex lg:hidden items-center gap-1">
-            <NavLink
-              to="/marketplace"
-              className={({ isActive }) =>
-                `px-3 py-2 rounded-full text-xs font-semibold transition cursor-pointer ${
-                  isActive
-                    ? 'bg-[#C85A32] text-white shadow-xs'
-                    : 'text-[#1E293B] hover:text-[#C85A32]'
-                }`
-              }
-            >
-              Marketplace
-            </NavLink>
-            {(userRole === 'maker' || userRole === 'admin') && (
-              <NavLink
-                to="/maker"
-                className={({ isActive }) =>
-                  `px-3 py-2 rounded-full text-xs font-semibold transition flex items-center gap-1 cursor-pointer ${
-                    isActive
-                      ? 'bg-[#1E293B] text-white shadow-xs'
-                      : 'text-[#1E293B] hover:text-[#C85A32]'
-                  }`
-                }
-              >
-                <Hammer className="w-3.5 h-3.5 text-[#C85A32]" /> Maker
-              </NavLink>
-            )}
-            {hasAdminAccess && (
-              <NavLink
-                to="/admin"
-                className={({ isActive }) =>
-                  `px-3 py-2 rounded-full text-xs font-bold transition flex items-center gap-1 cursor-pointer ${
-                    isActive
-                      ? 'bg-[#C85A32] text-white shadow-xs'
-                      : 'text-slate-800 hover:text-[#C85A32]'
-                  }`
-                }
-              >
-                <ShieldCheck className="w-3.5 h-3.5 text-[#C85A32]" /> Admin
-              </NavLink>
-            )}
+        {/* Zone 3: Search + Saved + Cart + Account + Mobile Menu */}
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Desktop Compact Search */}
+          <div className="hidden md:block relative w-44 xl:w-56">
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            <input
+              id="searchInput"
+              type="text"
+              value={searchTerm}
+              onChange={handleSearchChange}
+              placeholder="Search crafts..."
+              aria-label="Search handmade crafts"
+              className="w-full pl-9 pr-3 py-2 rounded-xl bg-white border border-[#e7e0d8] text-xs placeholder:text-slate-400 transition focus:border-[#C85A32]"
+            />
           </div>
 
-          {/* Sell Your Crafts Action Button */}
+          {/* Saved Wishlist Quick Filter Link */}
           <button
-            id="sellCraftsBtn"
-            onClick={() => {
-              if (!currentUser) {
-                navigate('/login?redirectTo=/become-a-maker');
-              } else {
-                navigate('/become-a-maker');
-              }
-            }}
-            className="hidden sm:flex items-center gap-1.5 btn-terracotta text-xs md:text-sm font-semibold px-4 py-2.5 rounded-full cursor-pointer shadow-xs touch-manipulation"
-          >
-            <Sparkles className="w-4 h-4" />
-            <span>Sell Crafts</span>
-          </button>
-
-          {/* User Profile / Google Sign-In Trigger */}
-          <button
-            id="authProfileBtn"
             type="button"
-            onClick={() => setIsAuthModalOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-[#e7e0d8] hover:border-[#C85A32] transition cursor-pointer shadow-xs touch-manipulation text-xs font-bold text-slate-700"
-            title="User Account & Google Sign In"
+            onClick={() => navigate('/marketplace?saved=true')}
+            className="relative min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl bg-white border border-[#e7e0d8] flex items-center justify-center hover:border-[#C85A32] transition cursor-pointer touch-manipulation"
+            aria-label={`Saved crafts (${wishlistCount})`}
+            title="Saved Wishlist"
           >
-            {userRole === 'master_admin' || isMaster ? (
-              <span className="w-2 h-2 rounded-full bg-amber-500 ring-2 ring-amber-200" />
-            ) : userRole === 'admin' ? (
-              <span className="w-2 h-2 rounded-full bg-slate-900 ring-2 ring-slate-300" />
-            ) : userRole === 'maker' ? (
-              <span className="w-2 h-2 rounded-full bg-[#C85A32] ring-2 ring-orange-200" />
-            ) : (
-              <span className="w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-emerald-200" />
-            )}
-            {currentUser ? (
-              <>
-                <span className="hidden sm:inline">
-                  {currentUser.name.split(' ')[0]}
-                </span>
-                <span className="text-[10px] px-1.5 py-0.2 rounded-full uppercase font-black bg-slate-100 text-slate-600">
-                  {isMaster ? 'Master Author' : (userRole === 'master_admin' ? 'Master Author' : userRole)}
-                </span>
-              </>
-            ) : (
-              <span className="inline">Sign In</span>
+            <Heart className={`w-4 h-4 ${wishlistCount > 0 ? 'text-[#C85A32] fill-[#C85A32]' : 'text-[#1E293B]'}`} />
+            {wishlistCount > 0 && (
+              <span className="absolute -top-1.5 -right-1.5 bg-slate-900 text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] px-1 flex items-center justify-center tabular-nums">
+                {wishlistCount}
+              </span>
             )}
           </button>
 
@@ -243,19 +149,35 @@ export const Navbar: React.FC = () => {
             id="cartBtn"
             type="button"
             onClick={() => setIsCartOpen(true)}
-            className="relative min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-white/80 border border-[#e7e0d8] flex items-center justify-center hover:bg-white active:scale-95 transition cursor-pointer shadow-xs touch-manipulation"
-            aria-label="View Cart"
+            className="relative min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl bg-white border border-[#e7e0d8] flex items-center justify-center hover:border-[#C85A32] transition cursor-pointer touch-manipulation"
+            aria-label={`Open shopping cart (${cartCount} items)`}
           >
-            <ShoppingBag className="w-5 h-5 text-[#1E293B]" />
-            <span
-              id="cartCount"
-              className="absolute -top-1.5 -right-1.5 bg-[#C85A32] text-white text-[10px] font-bold rounded-full w-5 h-5 flex items-center justify-center shadow-xs"
-            >
-              {cartCount}
+            <ShoppingBag className="w-4 h-4 text-[#1E293B]" />
+            {cartCount > 0 && (
+              <span
+                id="cartCount"
+                className="absolute -top-1.5 -right-1.5 bg-[#C85A32] text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] px-1 flex items-center justify-center tabular-nums"
+              >
+                {cartCount}
+              </span>
+            )}
+          </button>
+
+          {/* Account / Sign In Button */}
+          <button
+            id="authProfileBtn"
+            type="button"
+            onClick={() => setIsAuthModalOpen(true)}
+            className="min-h-[44px] flex items-center gap-2 px-3 rounded-xl bg-white border border-[#e7e0d8] hover:border-[#C85A32] transition cursor-pointer touch-manipulation text-xs font-semibold text-slate-800"
+            aria-label="Account and Sign In"
+          >
+            <User className="w-4 h-4 text-[#C85A32]" />
+            <span className="hidden sm:inline max-w-[90px] truncate">
+              {currentUser ? currentUser.name.split(' ')[0] : 'Sign In'}
             </span>
           </button>
 
-          {/* Mobile Menu Toggle Button */}
+          {/* Mobile Drawer Trigger */}
           <button
             id="mobileMenuToggleBtn"
             type="button"
@@ -264,11 +186,11 @@ export const Navbar: React.FC = () => {
               setMobileMenuOpen((prev) => !prev);
             }}
             aria-expanded={mobileMenuOpen}
-            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-            className={`lg:hidden min-w-[44px] min-h-[44px] w-11 h-11 rounded-full border flex items-center justify-center transition cursor-pointer touch-manipulation shadow-xs active:scale-95 ${
+            aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+            className={`lg:hidden min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl border flex items-center justify-center transition cursor-pointer touch-manipulation ${
               mobileMenuOpen
-                ? 'bg-[#C85A32] border-[#C85A32] text-white shadow-md'
-                : 'bg-white/90 border-[#e7e0d8] text-[#1E293B] hover:bg-white'
+                ? 'bg-[#C85A32] border-[#C85A32] text-white'
+                : 'bg-white border-[#e7e0d8] text-[#1E293B] hover:border-[#C85A32]'
             }`}
           >
             {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -276,168 +198,89 @@ export const Navbar: React.FC = () => {
         </div>
       </div>
 
-      {/* Mobile Search Input */}
-      <div className="md:hidden px-4 pb-3 relative">
-        <Search className="w-4 h-4 absolute left-7 top-1/2 -translate-y-1/2 text-[#8A9A86]" />
-        <input
-          id="searchInputMobile"
-          type="text"
-          value={searchTerm}
-          onChange={handleSearchChange}
-          placeholder="Search products, makers, studios..."
-          className="w-full pl-9 pr-3 py-2.5 rounded-full bg-white border border-[#e7e0d8] text-sm placeholder:text-slate-400 focus:outline-hidden focus:border-[#C85A32] shadow-xs"
-        />
+      {/* Mobile Search Bar */}
+      <div className="md:hidden px-4 pb-3">
+        <div className="relative">
+          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+          <input
+            id="searchInputMobile"
+            type="text"
+            value={searchTerm}
+            onChange={handleSearchChange}
+            placeholder="Search pottery, crochet, makers..."
+            aria-label="Search crafts on mobile"
+            className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl bg-white border border-[#e7e0d8] text-sm placeholder:text-slate-400 focus:border-[#C85A32]"
+          />
+        </div>
       </div>
 
-      {/* Mobile Slide-down Navigation Menu */}
+      {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
         <div
           id="mobileNavDrawer"
-          className="lg:hidden border-t border-[#e7e0d8] bg-[#FAF9F6] px-4 py-5 shadow-2xl animate-[fadeIn_0.2s_ease-out] max-h-[80vh] overflow-y-auto"
+          className="lg:hidden border-t border-[#e7e0d8] bg-[#FAF9F6] px-4 py-5 shadow-xl max-h-[82vh] overflow-y-auto space-y-3"
         >
-          <div className="flex items-center justify-between mb-3 px-1">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Navigation Pages
-            </p>
-            <span className="text-[10px] bg-[#8A9A86]/20 text-[#43513f] px-2 py-0.5 rounded-full font-bold">
-              ArtisansKart Menu
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5 mb-4">
-            <NavLink
-              to="/"
-              end
-              onClick={() => setMobileMenuOpen(false)}
-              className={mobileNavLinkClass}
-            >
+          <div className="grid grid-cols-2 gap-2.5">
+            <NavLink to="/" end onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
               <span>Home</span>
             </NavLink>
-            <NavLink
-              to="/about"
-              onClick={() => setMobileMenuOpen(false)}
-              className={mobileNavLinkClass}
-            >
-              <span>About Us</span>
+            <NavLink to="/marketplace" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
+              <span>Shop Crafts</span>
             </NavLink>
-            <NavLink
-              to="/how-it-works"
-              onClick={() => setMobileMenuOpen(false)}
-              className={mobileNavLinkClass}
-            >
-              <span>How It Works</span>
-            </NavLink>
-            <NavLink
-              to="/collections"
-              onClick={() => setMobileMenuOpen(false)}
-              className={mobileNavLinkClass}
-            >
+            <NavLink to="/collections" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
               <span>Collections</span>
             </NavLink>
-            <NavLink
-              to="/marketplace"
-              onClick={() => setMobileMenuOpen(false)}
-              className={mobileNavLinkClass}
-            >
-              <span>Marketplace</span>
+            <NavLink to="/makers" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
+              <span>Makers</span>
             </NavLink>
-            <NavLink
-              to="/contact"
-              onClick={() => setMobileMenuOpen(false)}
-              className={mobileNavLinkClass}
-            >
+            <NavLink to="/about" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
+              <span>Our Story</span>
+            </NavLink>
+            <NavLink to="/how-it-works" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
+              <span>How It Works</span>
+            </NavLink>
+            <NavLink to="/track" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
+              <span>Track Order</span>
+            </NavLink>
+            <NavLink to="/contact" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
               <span>Contact</span>
             </NavLink>
-            <NavLink
-              to="/track"
-              onClick={() => setMobileMenuOpen(false)}
-              className={mobileNavLinkClass}
-            >
-              <span className="text-[#C85A32]">Track Order</span>
-            </NavLink>
-            <NavLink
-              to="/login"
-              onClick={() => setMobileMenuOpen(false)}
-              className={({ isActive }) =>
-                `px-4 py-3 rounded-xl text-sm font-semibold text-left transition flex items-center justify-between touch-manipulation cursor-pointer ${
-                  isActive
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'bg-white border border-[#e7e0d8] text-slate-700 hover:border-[#C85A32] active:bg-[#FAF9F6]'
-                }`
-              }
-            >
-              <span className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#C85A32]" />
-                <span>{currentUser ? `Account (${currentUser.name.split(' ')[0]})` : 'Sign In with Google'}</span>
-              </span>
-              <span className="text-[10px] uppercase font-black px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                {isMaster ? 'Master Author' : (userRole === 'master_admin' ? 'Master Author' : userRole)}
-              </span>
-            </NavLink>
-            {(userRole === 'maker' || userRole === 'admin' || userRole === 'master_admin') && (
-              <NavLink
-                to="/maker"
-                onClick={() => setMobileMenuOpen(false)}
-                className={({ isActive }) =>
-                  `px-4 py-3 rounded-xl text-sm font-semibold text-left transition flex items-center justify-between touch-manipulation cursor-pointer ${
-                    isActive
-                      ? 'bg-[#1E293B] text-white shadow-xs'
-                      : 'bg-white border border-[#e7e0d8] text-[#1E293B] hover:border-[#1E293B] active:bg-[#FAF9F6]'
-                  }`
-                }
-              >
+            {(userRole === 'maker' || hasAdminAccess) && (
+              <NavLink to="/maker" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
                 <span className="flex items-center gap-1.5">
-                  <Hammer className="w-4 h-4 text-[#C85A32]" />
-                  Maker Portal
+                  <Hammer className="w-4 h-4 text-[#C85A32]" /> Maker Portal
                 </span>
-                <span className="text-xs text-[#C85A32] font-bold">{makerEarningPercent}%</span>
               </NavLink>
             )}
             {hasAdminAccess && (
-              <NavLink
-                to="/admin"
-                onClick={() => setMobileMenuOpen(false)}
-                className={({ isActive }) =>
-                  `px-4 py-3 rounded-xl text-sm font-bold text-left transition flex items-center justify-between touch-manipulation cursor-pointer ${
-                    isActive
-                      ? 'bg-[#C85A32] text-white shadow-xs'
-                      : 'bg-white border border-[#e7e0d8] text-slate-800 hover:border-[#C85A32] active:bg-[#FAF9F6]'
-                  }`
-                }
-              >
+              <NavLink to="/admin" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
                 <span className="flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-[#C85A32]" />
-                  Admin CMS
+                  <ShieldCheck className="w-4 h-4 text-[#C85A32]" /> Admin Portal
                 </span>
-                <span className="text-[10px] bg-slate-900 text-white px-1.5 py-0.5 rounded font-bold">RBAC</span>
               </NavLink>
             )}
           </div>
 
-          <div className="flex gap-2 pt-3 border-t border-[#e7e0d8]">
+          <div className="flex gap-2.5 pt-2 border-t border-[#e7e0d8]">
             <button
               type="button"
               onClick={() => {
                 setMobileMenuOpen(false);
-                if (!currentUser) {
-                  navigate('/login?redirectTo=/become-a-maker');
-                } else {
-                  navigate('/become-a-maker');
-                }
+                navigate(currentUser ? '/become-a-maker' : '/login?redirectTo=/become-a-maker');
               }}
-              className="flex-1 btn-terracotta text-xs font-semibold py-3 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation active:scale-[0.98] transition shadow-xs"
+              className="flex-1 min-h-[44px] btn-terracotta text-xs font-bold py-2.5 px-4 rounded-xl cursor-pointer touch-manipulation"
             >
-              <Sparkles className="w-4 h-4" /> Sell Your Crafts
+              Become a Maker
             </button>
             <button
               type="button"
               onClick={() => {
                 setMobileMenuOpen(false);
-                setIsCartOpen(true);
+                navigate('/login');
               }}
-              className="px-4 bg-white border border-[#e7e0d8] text-xs font-semibold py-3 rounded-xl flex items-center justify-center gap-1.5 text-[#1E293B] cursor-pointer touch-manipulation active:scale-[0.98] transition shadow-xs"
+              className="min-h-[44px] px-4 bg-white border border-[#e7e0d8] text-xs font-bold rounded-xl text-[#1E293B] cursor-pointer touch-manipulation"
             >
-              <ShoppingBag className="w-4 h-4 text-[#C85A32]" /> Cart ({cartCount})
+              {currentUser ? 'Account' : 'Sign In'}
             </button>
           </div>
         </div>

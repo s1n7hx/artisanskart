@@ -116,6 +116,9 @@ User-agent: *
 Allow: /
 Disallow: /admin
 Disallow: /maker
+Disallow: /login
+Disallow: /pending-approval
+Disallow: /order-confirmation
 Disallow: /api/
 Disallow: /checkout
 Disallow: /auth/callback
@@ -128,36 +131,108 @@ Host: https://artisanskart.in
   res.send(robotsTxt);
 });
 
-// Dynamic XML Sitemap backed by live Supabase products & public pages
+function toUrlSlug(input: string): string {
+  return String(input || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+}
+
+function escapeHtml(input: unknown): string {
+  return String(input ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeHttpUrl(url: unknown): string {
+  const trimmed = String(url ?? '').trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return '';
+}
+
+function maskEmailValue(email: string): string {
+  const clean = String(email || '').trim();
+  if (!clean.includes('@')) return clean ? '***' : '';
+  const [local, domain] = clean.split('@');
+  return `${local.slice(0, 1)}${local.length > 1 ? '***' : ''}@${domain}`;
+}
+
+function maskPhoneValue(phone: string): string {
+  const digits = String(phone || '').replace(/\s+/g, '');
+  if (!digits) return '';
+  if (digits.length <= 4) return '****';
+  return `${'*'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
+}
+
+function maskNameValue(name: string): string {
+  const clean = String(name || '').trim();
+  if (!clean) return 'Patron';
+  return clean
+    .split(/\s+/)
+    .map((part) => (part.length <= 1 ? part : `${part[0]}***`))
+    .join(' ');
+}
+
+function maskOrderPiiForGuest(order: any): any {
+  if (!order) return order;
+  const addr = order.shippingAddress || {};
+  return {
+    ...order,
+    customerName: maskNameValue(order.customerName),
+    customerEmail: order.customerEmail ? maskEmailValue(order.customerEmail) : '',
+    customerPhone: order.customerPhone ? maskPhoneValue(order.customerPhone) : '',
+    shippingAddress: {
+      city: addr.city || '',
+      state: addr.state || '',
+      pincode: addr.pincode || '',
+      country: addr.country || 'India',
+    },
+  };
+}
+
+// Dynamic XML Sitemap backed by live Supabase products, makers & public pages
 app.get('/sitemap.xml', async (_req: Request, res: Response) => {
   try {
     const base = 'https://artisanskart.in';
     const today = new Date().toISOString().split('T')[0];
 
-    // Core static public pages
     const staticPages = [
       { loc: `${base}/`, priority: '1.0', changefreq: 'daily' },
       { loc: `${base}/marketplace`, priority: '0.9', changefreq: 'daily' },
       { loc: `${base}/collections`, priority: '0.9', changefreq: 'daily' },
+      { loc: `${base}/makers`, priority: '0.8', changefreq: 'weekly' },
       { loc: `${base}/about`, priority: '0.7', changefreq: 'monthly' },
       { loc: `${base}/how-it-works`, priority: '0.7', changefreq: 'monthly' },
-      { loc: `${base}/contact`, priority: '0.7', changefreq: 'monthly' },
       { loc: `${base}/become-a-maker`, priority: '0.8', changefreq: 'monthly' },
+      { loc: `${base}/contact`, priority: '0.7', changefreq: 'monthly' },
       { loc: `${base}/track`, priority: '0.6', changefreq: 'weekly' },
+      { loc: `${base}/shipping-policy`, priority: '0.5', changefreq: 'monthly' },
+      { loc: `${base}/returns-refund-policy`, priority: '0.5', changefreq: 'monthly' },
+      { loc: `${base}/cancellation-policy`, priority: '0.5', changefreq: 'monthly' },
+      { loc: `${base}/privacy-policy`, priority: '0.4', changefreq: 'yearly' },
+      { loc: `${base}/terms-and-conditions`, priority: '0.4', changefreq: 'yearly' },
     ];
 
-    // Fetch dynamic products from Supabase
     let productPages: Array<{ loc: string; priority: string; changefreq: string; lastmod?: string }> = [];
+    const makerSlugSet = new Set<string>();
     try {
       const { data: dbProducts } = await supabaseReadClient
         .from('products')
-        .select('id, title, slug, updated_at, created_at')
+        .select('id, title, slug, maker_name, updated_at, created_at')
         .order('created_at', { ascending: false });
 
       if (Array.isArray(dbProducts)) {
         productPages = dbProducts.map((p) => {
           const slugOrId = p.slug || p.id;
           const date = (p.updated_at || p.created_at || today).split('T')[0];
+          const makerSlug = toUrlSlug(p.maker_name || '');
+          if (makerSlug) makerSlugSet.add(makerSlug);
           return {
             loc: `${base}/product/${encodeURIComponent(String(slugOrId))}`,
             priority: '0.8',
@@ -170,15 +245,22 @@ app.get('/sitemap.xml', async (_req: Request, res: Response) => {
       console.warn('[Sitemap Generator] Notice fetching products:', dbErr);
     }
 
-    const allUrls = [...staticPages, ...productPages];
+    const makerPages = Array.from(makerSlugSet).map((slug) => ({
+      loc: `${base}/makers/${encodeURIComponent(slug)}`,
+      priority: '0.7',
+      changefreq: 'weekly',
+      lastmod: today,
+    }));
+
+    const allUrls = [...staticPages, ...makerPages, ...productPages];
 
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${allUrls
   .map(
     (u) => `  <url>
-    <loc>${u.loc}</loc>
-    <lastmod>${(u as any).lastmod || today}</lastmod>
+    <loc>${escapeHtml(u.loc)}</loc>
+    <lastmod>${escapeHtml((u as any).lastmod || today)}</lastmod>
     <changefreq>${u.changefreq}</changefreq>
     <priority>${u.priority}</priority>
   </url>`
@@ -207,66 +289,52 @@ async function getAuthenticatedUser(req: Request) {
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     throw new Error('Unauthorized');
   }
-  const token = authHeader.split(' ')[1];
+  const token = authHeader.split(' ')[1]?.trim();
+  if (!token || token === 'undefined' || token === 'null') {
+    throw new Error('Unauthorized');
+  }
   const { data: { user }, error } = await supabaseReadClient.auth.getUser(token);
   if (error || !user) throw new Error('Unauthorized');
 
   const { data: profile } = await supabaseReadClient
     .from('profiles')
-    .select('role, email')
+    .select('id, role, email, full_name, school')
     .eq('id', user.id)
     .maybeSingle();
 
-  return { user, profile };
+  const cleanEmail = (user.email || profile?.email || '').trim().toLowerCase();
+  const isMaster = cleanEmail === 'ssumollah@gmail.com' || profile?.role === 'master_admin';
+  const effectiveRole = isMaster ? 'master_admin' : (profile?.role || 'customer');
+
+  return {
+    user,
+    profile: profile ? { ...profile, role: effectiveRole } : { id: user.id, email: cleanEmail, role: effectiveRole },
+  };
+}
+
+async function getOptionalAuthContext(req: Request): Promise<{ user: any; profile: any } | null> {
+  try {
+    return await getAuthenticatedUser(req);
+  } catch {
+    return null;
+  }
 }
 
 // -------------------------------------------------------------
-// Security: Verify Master Admin Identity (ssumollah@gmail.com)
+// Security: Verify Master Admin Identity strictly via verified Bearer JWT
 // -------------------------------------------------------------
 async function verifyMasterAdmin(req: Request): Promise<{ authorized: boolean; email: string }> {
-  const authHeader = req.headers.authorization;
-  let sessionEmail = '';
+  try {
+    const { user, profile } = await getAuthenticatedUser(req);
+    const sessionEmail = (user.email || profile?.email || '').trim().toLowerCase();
+    const isMaster =
+      sessionEmail === 'ssumollah@gmail.com' ||
+      String(profile?.role || '').toLowerCase() === 'master_admin';
 
-  // 1. Check Bearer token from Supabase Auth session
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.split(' ')[1];
-    if (token && token !== 'undefined' && token !== 'null') {
-      try {
-        const { data: { user }, error } = await supabaseAdmin.auth.getUser(token);
-        if (!error && user?.email) {
-          sessionEmail = user.email.trim().toLowerCase();
-        }
-      } catch (err: any) {
-        console.warn('[verifyMasterAdmin token check exception]:', err.message);
-      }
-    }
+    return { authorized: isMaster, email: sessionEmail };
+  } catch {
+    return { authorized: false, email: '' };
   }
-
-  // 2. Check explicit session email headers or request body payload
-  const headerEmail = String(req.headers['x-admin-email'] || req.headers['x-user-email'] || '').trim().toLowerCase();
-  const bodyEmail = String(req.body?.adminEmail || req.body?.authorized_by || req.body?.sessionEmail || '').trim().toLowerCase();
-  const candidateEmail = sessionEmail || headerEmail || bodyEmail;
-
-  if (candidateEmail === 'ssumollah@gmail.com') {
-    return { authorized: true, email: candidateEmail };
-  }
-
-  // 3. If session email is present, check if profile has master_admin role in database
-  if (sessionEmail) {
-    try {
-      const { data: profile } = await supabaseAdmin
-        .from('profiles')
-        .select('role, email')
-        .ilike('email', sessionEmail)
-        .maybeSingle();
-
-      if (profile?.role === 'master_admin' || (profile?.email && profile.email.toLowerCase() === 'ssumollah@gmail.com')) {
-        return { authorized: true, email: sessionEmail };
-      }
-    } catch (e) {}
-  }
-
-  return { authorized: false, email: candidateEmail };
 }
 
 // -------------------------------------------------------------
@@ -460,9 +528,18 @@ async function resolveMakerIdFromName(makerName: string, dbProducts: any[]): Pro
   return null;
 }
 
+class InvalidCatalogItemError extends Error {
+  statusCode = 400;
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidCatalogItemError';
+  }
+}
+
 export async function resolveOrderItemsAndCommission(
   rawItems: any[],
-  fallbackItemsTotal?: number
+  fallbackItemsTotal?: number,
+  options?: { allowUnresolvedItemFallback?: boolean }
 ): Promise<{
   makerEarningPercent: number;
   items: ResolvedOrderItem[];
@@ -472,6 +549,7 @@ export async function resolveOrderItemsAndCommission(
   primaryMakerId: string | null;
   primaryMakerName: string;
 }> {
+  const allowUnresolvedFallback = options?.allowUnresolvedItemFallback === true;
   const makerEarningPercent = await getAuthoritativeMakerCommissionPercent();
   const dbProducts = await fetchCatalogProductsForOrder();
   const resolvedItems: ResolvedOrderItem[] = [];
@@ -501,22 +579,34 @@ export async function resolveOrderItemsAndCommission(
 
       const staticFallback = Number.isFinite(rawNumId) ? SERVER_PRODUCT_CATALOG[rawNumId] : undefined;
 
+      if (!dbProd && !staticFallback && !allowUnresolvedFallback) {
+        const itemLabel = String(item.title || item.slug || item.productId || item.id || 'unknown item').slice(0, 80);
+        throw new InvalidCatalogItemError(
+          `Unrecognized or unavailable product in order (${itemLabel}). Price could not be verified from the server catalog.`
+        );
+      }
+
       const qty = Math.max(1, Math.floor(Number(item.quantity || item.qty || 1)));
       const resolvedPriceRaw = dbProd
         ? Number(dbProd.price)
+        : staticFallback
+        ? Number(staticFallback.price)
         : item.unitPrice !== undefined
         ? Number(item.unitPrice)
         : item.price !== undefined
         ? Number(item.price)
-        : staticFallback
-        ? Number(staticFallback.price)
         : 0;
+
+      if (!allowUnresolvedFallback && (!Number.isFinite(resolvedPriceRaw) || resolvedPriceRaw <= 0)) {
+        throw new InvalidCatalogItemError('Catalog item price is missing or invalid.');
+      }
+
       const unitPrice = Number.isFinite(resolvedPriceRaw) && resolvedPriceRaw >= 0 ? roundCurrency(resolvedPriceRaw) : 0;
       const subtotal = roundCurrency(unitPrice * qty);
       const itemMakerShare = roundCurrency(subtotal * (makerEarningPercent / 100));
 
       const makerName = String(
-        dbProd?.maker_name || item.makerName || item.maker || staticFallback?.maker || 'Independent Artisan'
+        dbProd?.maker_name || staticFallback?.maker || item.makerName || item.maker || 'Independent Artisan'
       ).trim();
 
       let makerId: string | null = isValidUuid(dbProd?.maker_id)
@@ -764,7 +854,8 @@ export async function persistOrderRecord(fullOrder: any): Promise<any> {
   // Resolve product UUIDs, authoritative prices, maker IDs, and exact maker_share_amount
   const breakdown = await resolveOrderItemsAndCommission(
     mergedInput.items,
-    mergedInput.itemsTotal ?? mergedInput.amount ?? mergedInput.totalAmount
+    mergedInput.itemsTotal ?? mergedInput.amount ?? mergedInput.totalAmount,
+    { allowUnresolvedItemFallback: true }
   );
 
   // Determine assigned_maker_id strictly (prefer explicit valid UUID -> product's makerId -> existing DB makerId)
@@ -1245,7 +1336,13 @@ app.post('/api/checkout/validate-order', async (req: Request, res: Response) => 
     const packagingFee = couponResult.waivedPackaging ? 0 : FIXED_PACKAGING_FEE;
 
     // Courier shipping fee validation, waived if coupon specifies waivedShipping
-    const rawShipping = typeof shippingFee === 'number' && !isNaN(shippingFee) && shippingFee >= 0 ? Math.round(shippingFee) : 0;
+    const isFreeDelivery = itemsTotal >= 499;
+    const actualCourierCost = 49;
+    const rawShipping = isFreeDelivery
+      ? 0
+      : typeof shippingFee === 'number' && !isNaN(shippingFee) && shippingFee >= actualCourierCost
+      ? Math.round(shippingFee)
+      : actualCourierCost;
     const validShippingFee = couponResult.waivedShipping ? 0 : rawShipping;
 
     const finalPayable = Math.max(0, itemsTotal + packagingFee + validShippingFee - discountAmount);
@@ -1268,7 +1365,8 @@ app.post('/api/checkout/validate-order', async (req: Request, res: Response) => 
     });
 
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || 'Validation failed.' });
+    const status = err instanceof InvalidCatalogItemError ? 400 : 500;
+    return res.status(status).json({ error: err.message || 'Validation failed.' });
   }
 });
 
@@ -1446,13 +1544,21 @@ app.post('/api/payment/create-order', async (req: Request, res: Response) => {
       const sOrder =
         SERVER_ORDERS.find((o) => String(o.orderNumber || o.id).toLowerCase() === String(targetOrderNumber).toLowerCase()) ||
         (await fetchOrderFromDbByRef(targetOrderNumber));
-      if (sOrder) {
-        itemsTotal = Number(sOrder.itemsTotal || sOrder.amount || 1);
-      } else {
-        itemsTotal = 1;
+      if (!sOrder) {
+        return res.status(400).json({
+          success: false,
+          error: 'Order items or a stored order record are required to initialize payment.',
+        });
+      }
+      itemsTotal = Number(sOrder.itemsTotal || sOrder.amount || 0);
+      if (!Number.isFinite(itemsTotal) || itemsTotal < 0) {
+        return res.status(400).json({ success: false, error: 'Stored order amount is invalid.' });
       }
     } else {
-      itemsTotal = Number(body.itemsTotal || body.subtotal || rawAmount || 1);
+      return res.status(400).json({
+        success: false,
+        error: 'Cart items or an existing order number are required to create a payment order.',
+      });
     }
 
     const couponCode = String(body.couponCode || body.coupon || '').trim();
@@ -1463,7 +1569,11 @@ app.post('/api/payment/create-order', async (req: Request, res: Response) => {
     const packagingFee = couponResult.waivedPackaging ? 0 : FIXED_PACKAGING_FEE;
     const isFreeDelivery = itemsTotal >= 499;
     const actualCourierCost = 49;
-    const customerShipping = isFreeDelivery ? 0 : (typeof body.shippingFee === 'number' && !isNaN(body.shippingFee) ? body.shippingFee : actualCourierCost);
+    const customerShipping = isFreeDelivery
+      ? 0
+      : typeof body.shippingFee === 'number' && !isNaN(body.shippingFee) && body.shippingFee >= actualCourierCost
+      ? Math.round(body.shippingFee)
+      : actualCourierCost;
     const shippingFee = couponResult.waivedShipping ? 0 : customerShipping;
     const freeDeliverySubsidy = isFreeDelivery ? actualCourierCost : 0;
     const tax = 0;
@@ -1675,7 +1785,8 @@ app.post('/api/payment/create-order', async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     console.error('[Razorpay Order Creation Exception / Vercel Console]:', error?.message || error);
-    return res.status(500).json({
+    const status = error instanceof InvalidCatalogItemError ? 400 : 500;
+    return res.status(status).json({
       success: false,
       error: error?.message || 'Payment initiation failed.',
     });
@@ -2101,15 +2212,19 @@ app.post('/api/payment/record-failure', async (req: Request, res: Response) => {
 // -------------------------------------------------------------
 app.get('/api/debug/check-table', async (req: Request, res: Response) => {
   try {
+    const auth = await verifyMasterAdmin(req);
+    if (!auth.authorized) {
+      return res.status(403).json({ error: 'Unauthorized: Master Admin access required.' });
+    }
     const { data, error } = await supabaseAdmin
       .from('maker_applications')
-      .select('*')
+      .select('id, status, created_at')
       .limit(1);
-    
+
     if (error) {
-      return res.status(500).json({ error: error.message, details: error.details, hint: error.hint });
+      return res.status(500).json({ error: error.message });
     }
-    
+
     return res.json({ success: true, data });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
@@ -2173,7 +2288,8 @@ app.post('/api/orders/calculate-total', async (req: Request, res: Response) => {
       couponMessage: couponResult.message || '',
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    const status = err instanceof InvalidCatalogItemError ? 400 : 500;
+    return res.status(status).json({ error: err.message });
   }
 });
 
@@ -2272,10 +2388,31 @@ app.get('/api/orders/:ref', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: 'Order reference is required.' });
     }
 
+    const authContext = await getOptionalAuthContext(req);
+    const requesterRole = String(authContext?.profile?.role || '').toLowerCase();
+    const requesterId = authContext?.user?.id;
+    const requesterEmail = String(authContext?.user?.email || '').trim().toLowerCase();
+
+    const canSeeFullOrder = (orderRecord: any) => {
+      if (!orderRecord) return false;
+      if (['master_admin', 'admin'].includes(requesterRole)) return true;
+      if (requesterId && orderRecord.customerId && String(orderRecord.customerId) === String(requesterId)) return true;
+      if (requesterEmail && orderRecord.customerEmail && String(orderRecord.customerEmail).trim().toLowerCase() === requesterEmail) return true;
+      if (
+        requesterRole === 'maker' &&
+        requesterId &&
+        (String(orderRecord.makerId) === String(requesterId) ||
+          (Array.isArray(orderRecord.items) && orderRecord.items.some((i: any) => String(i.makerId) === String(requesterId))))
+      ) {
+        return true;
+      }
+      return false;
+    };
+
     // 1. Authoritative lookup from Supabase orders + order_items
     const dbMatch = await fetchOrderFromDbByRef(cleanRef);
     if (dbMatch) {
-      return res.json({ success: true, order: dbMatch });
+      return res.json({ success: true, order: canSeeFullOrder(dbMatch) ? dbMatch : maskOrderPiiForGuest(dbMatch) });
     }
 
     // 2. Fallback to memory store if DB key is absent in local dev
@@ -2287,7 +2424,7 @@ app.get('/api/orders/:ref', async (req: Request, res: Response) => {
     );
 
     if (match) {
-      return res.json({ success: true, order: match });
+      return res.json({ success: true, order: canSeeFullOrder(match) ? match : maskOrderPiiForGuest(match) });
     }
 
     return res.status(404).json({ success: false, error: `Order matching "${req.params.ref}" was not found.` });
@@ -2304,12 +2441,51 @@ app.post('/api/orders', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: 'Order payload is required.' });
     }
 
-    const savedOrder = await persistOrderRecord(orderData);
+    const authContext = await getOptionalAuthContext(req);
+    const items = Array.isArray(orderData.items) ? orderData.items : [];
+    if (items.length === 0) {
+      return res.status(400).json({ success: false, error: 'Order must contain at least one item.' });
+    }
+
+    // Enforce server-authoritative pricing & coupon calculation on order submission
+    const breakdown = await resolveOrderItemsAndCommission(items);
+    const itemsTotal = breakdown.itemsTotal;
+    const couponResult = orderData.couponCode
+      ? evaluateCoupon(
+          String(orderData.couponCode),
+          itemsTotal,
+          authContext?.user?.email || orderData.customerEmail,
+          authContext?.profile?.role
+        )
+      : { valid: false, code: '', discountAmount: 0, message: '', waivedPackaging: false, waivedShipping: false };
+    const discountAmount = couponResult.valid ? couponResult.discountAmount : 0;
+    const packagingFee = couponResult.waivedPackaging ? 0 : 30;
+    const rawShipping = itemsTotal >= 499 ? 0 : 49;
+    const shippingFee = couponResult.waivedShipping ? 0 : rawShipping;
+    const authoritativeGrandTotal = roundCurrency(Math.max(0, itemsTotal + packagingFee + shippingFee - discountAmount));
+
+    const sanitizedPayload = {
+      ...orderData,
+      customerId: authContext?.user?.id || orderData.customerId,
+      items: breakdown.items,
+      itemsTotal,
+      packagingFee,
+      shippingFee,
+      discountAmount,
+      amount: authoritativeGrandTotal,
+      totalAmount: authoritativeGrandTotal,
+      makerEarningPercent: breakdown.makerEarningPercent,
+      makerShareAmount: breakdown.makerShareAmount,
+      makerShares: breakdown.makerShares,
+    };
+
+    const savedOrder = await persistOrderRecord(sanitizedPayload);
     console.log(`[Order Saved to Central Stores] ${savedOrder.orderNumber} - Status: ${savedOrder.status} | Maker Share: ₹${savedOrder.makerShareAmount}`);
     return res.status(201).json({ success: true, order: savedOrder });
   } catch (err: any) {
     console.error('❌ [POST /api/orders Failed]:', err.message);
-    return res.status(500).json({ success: false, error: err.message });
+    const status = err instanceof InvalidCatalogItemError ? 400 : 500;
+    return res.status(status).json({ success: false, error: err.message });
   }
 });
 
@@ -2942,6 +3118,18 @@ app.post('/api/shipping/check-serviceability', async (req: Request, res: Respons
 // -------------------------------------------------------------
 app.post('/api/shipping/create-shipment', async (req: Request, res: Response) => {
   try {
+    let authContext: { user: any; profile: any };
+    try {
+      authContext = await getAuthenticatedUser(req);
+    } catch {
+      return res.status(401).json({ success: false, error: 'Authentication required to book shipments.' });
+    }
+
+    const callerRole = String(authContext.profile?.role || 'customer').toLowerCase();
+    if (!['master_admin', 'admin', 'maker'].includes(callerRole)) {
+      return res.status(403).json({ success: false, error: 'Unauthorized: Maker or Admin privileges required.' });
+    }
+
     const {
       orderNumber,
       customerName,
@@ -2965,6 +3153,10 @@ app.post('/api/shipping/create-shipment', async (req: Request, res: Response) =>
     const existingOrder =
       SERVER_ORDERS.find((o) => String(o.orderNumber || o.id).toLowerCase() === String(targetOrderNumber).toLowerCase()) ||
       (await fetchOrderFromDbByRef(targetOrderNumber));
+
+    if (callerRole === 'maker' && existingOrder?.makerId && String(existingOrder.makerId) !== String(authContext.user.id)) {
+      return res.status(403).json({ success: false, error: 'Unauthorized: You may only book shipments for orders assigned to your studio.' });
+    }
 
     const shipmentPayload = {
       orderNumber: targetOrderNumber,
@@ -3061,6 +3253,17 @@ app.get('/api/shipping/track/:awb', async (req: Request, res: Response) => {
 // -------------------------------------------------------------
 app.post('/api/shipping/cancel', async (req: Request, res: Response) => {
   try {
+    let authContext: { user: any; profile: any };
+    try {
+      authContext = await getAuthenticatedUser(req);
+    } catch {
+      return res.status(401).json({ success: false, error: 'Authentication required to cancel shipments.' });
+    }
+    const callerRole = String(authContext.profile?.role || 'customer').toLowerCase();
+    if (!['master_admin', 'admin'].includes(callerRole)) {
+      return res.status(403).json({ success: false, error: 'Unauthorized: Admin privileges required to cancel courier shipments.' });
+    }
+
     const { awb, orderNumber } = req.body;
     if (!awb && !orderNumber) {
       return res.status(400).json({ success: false, error: 'awb or orderNumber is required.' });
@@ -3118,8 +3321,12 @@ app.get('/api/shipping/config-status', (_req: Request, res: Response) => {
 // -------------------------------------------------------------
 // API Route 7: Diagnostic Test for Courier Authentication
 // -------------------------------------------------------------
-app.post('/api/shipping/test-nimbuspost-auth', async (_req: Request, res: Response) => {
+app.post('/api/shipping/test-nimbuspost-auth', async (req: Request, res: Response) => {
   try {
+    const auth = await verifyMasterAdmin(req);
+    if (!auth.authorized) {
+      return res.status(403).json({ success: false, error: 'Unauthorized: Master Admin access required.' });
+    }
     const hasToken = Boolean(process.env.NIMBUSPOST_TOKEN?.trim());
     const email = process.env.NIMBUSPOST_EMAIL?.trim();
     const hasPassword = Boolean(process.env.NIMBUSPOST_PASSWORD?.trim());
@@ -3435,19 +3642,29 @@ const ALLOWED_ORDER_TRANSITIONS: Record<string, string[]> = {
 
 app.post('/api/orders/update-status', async (req: Request, res: Response) => {
   try {
+    let authContext: { user: any; profile: any };
+    try {
+      authContext = await getAuthenticatedUser(req);
+    } catch {
+      return res.status(401).json({ success: false, error: 'Authentication required to update order status.' });
+    }
+
+    const verifiedRole = String(authContext.profile?.role || 'customer').toLowerCase();
+    const verifiedName = String(authContext.profile?.full_name || authContext.user.email || 'Authorized User');
+    if (!['master_admin', 'admin', 'maker'].includes(verifiedRole)) {
+      return res.status(403).json({ success: false, error: 'Unauthorized: Maker or Admin privileges required.' });
+    }
+
     const {
       orderId,
       orderNumber,
       currentStatus,
       newStatus,
-      actorRole,
-      actorName,
       note,
       parcelWeightKg,
       parcelDimensions,
       rejectionReason,
       confirmedPrepDays,
-      makerId,
       courierName,
       trackingAwb,
     } = req.body;
@@ -3456,12 +3673,33 @@ app.post('/api/orders/update-status', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'newStatus is required.' });
     }
 
-    let fromStatus = (currentStatus || 'order_placed').toLowerCase();
-    if (fromStatus === 'order_placed') fromStatus = 'awaiting_maker_acceptance';
-    const targetStatus = newStatus.toLowerCase();
+    const targetRef = orderNumber || orderId;
+    const orderIndex = SERVER_ORDERS.findIndex(
+      (o) =>
+        String(o.orderNumber || '').toLowerCase() === String(targetRef).toLowerCase() ||
+        String(o.id) === String(targetRef)
+    );
+    const existing =
+      (orderIndex >= 0 ? SERVER_ORDERS[orderIndex] : null) ||
+      (await fetchOrderFromDbByRef(String(targetRef)));
 
-    // Check allowed transition unless actor is master_admin or maker
-    const isMasterAdmin = actorRole === 'master_admin';
+    if (!existing) {
+      return res.status(404).json({ error: 'Order not found.' });
+    }
+
+    if (
+      verifiedRole === 'maker' &&
+      existing.makerId &&
+      String(existing.makerId) !== String(authContext.user.id)
+    ) {
+      return res.status(403).json({ error: 'Unauthorized: Order is assigned to another maker studio.' });
+    }
+
+    let fromStatus = String(existing.status || currentStatus || 'order_placed').toLowerCase();
+    if (fromStatus === 'order_placed') fromStatus = 'awaiting_maker_acceptance';
+    const targetStatus = String(newStatus).toLowerCase();
+
+    const isMasterAdmin = verifiedRole === 'master_admin';
     const allowedTargets = ALLOWED_ORDER_TRANSITIONS[fromStatus] || [];
 
     if (!isMasterAdmin && !allowedTargets.includes(targetStatus)) {
@@ -3471,16 +3709,14 @@ app.post('/api/orders/update-status', async (req: Request, res: Response) => {
       });
     }
 
-    const targetRef = orderNumber || orderId;
-
     const auditEntry = {
       id: `hist_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       orderId,
       orderNumber: targetRef,
       fromStatus,
       toStatus: targetStatus,
-      actorName: actorName || 'System',
-      actorRole: actorRole || 'system',
+      actorName: verifiedName,
+      actorRole: verifiedRole,
       note: note || `Status updated from ${fromStatus} to ${targetStatus}`,
       createdAt: new Date().toISOString(),
       parcelWeightKg,
@@ -3489,16 +3725,10 @@ app.post('/api/orders/update-status', async (req: Request, res: Response) => {
       confirmedPrepDays,
     };
 
-    // 1. Hydrate existing order from memory OR authoritative Supabase DB
-    const orderIndex = SERVER_ORDERS.findIndex(
-      (o) =>
-        String(o.orderNumber || '').toLowerCase() === String(targetRef).toLowerCase() ||
-        String(o.id) === String(targetRef)
-    );
-
-    const existing =
-      (orderIndex >= 0 ? SERVER_ORDERS[orderIndex] : null) ||
-      (await fetchOrderFromDbByRef(String(targetRef)));
+    const assignedMakerId =
+      verifiedRole === 'maker'
+        ? (existing.makerId || authContext.user.id)
+        : existing.makerId;
 
     let updatedOrderRecord: any = null;
     if (existing) {
@@ -3514,8 +3744,8 @@ app.post('/api/orders/update-status', async (req: Request, res: Response) => {
         parcelDimensions: parcelDimensions || existing.parcelDimensions,
         courierName: courierName || existing.courierName,
         trackingAwb: trackingAwb || existing.trackingAwb,
-        makerId: makerId || existing.makerId,
-        makerName: actorName && actorRole === 'maker' ? actorName : existing.makerName,
+        makerId: assignedMakerId,
+        makerName: verifiedRole === 'maker' ? verifiedName : existing.makerName,
         statusHistory: history,
         updatedAt: new Date().toISOString(),
       };
@@ -3907,9 +4137,12 @@ app.post(['/api/maker-applications/submit', '/api/maker-applications'], async (r
     const protocol = req.headers['x-forwarded-proto'] || (req.secure ? 'https' : 'https');
     const adminReviewUrl = `${protocol}://${canonicalHost}/admin`;
 
-    const emailSubject = `[ArtisansKart] New Maker Application: ${name} (${craft})`;
+    const emailSubject = `[ArtisansKart] New Maker Application: ${escapeHtml(name)} (${escapeHtml(craft)})`;
     const photoListHtml = photoList.length > 0
-      ? `<div style="margin-top: 15px;"><p><strong>Uploaded Craft Photos (${photoList.length}):</strong></p><div>${photoList.map((url: string) => `<a href="${url}" target="_blank" style="display:inline-block; margin-right:8px; margin-bottom:8px;"><img src="${url}" alt="Craft Photo" style="width:100px; height:100px; object-fit:cover; border-radius:8px; border:1px solid #ddd;" /></a>`).join('')}</div></div>`
+      ? `<div style="margin-top: 15px;"><p><strong>Uploaded Craft Photos (${photoList.length}):</strong></p><div>${photoList.map((url: string) => {
+          const safeUrl = sanitizeHttpUrl(url);
+          return safeUrl ? `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block; margin-right:8px; margin-bottom:8px;"><img src="${escapeHtml(safeUrl)}" alt="Craft Photo" style="width:100px; height:100px; object-fit:cover; border-radius:8px; border:1px solid #ddd;" /></a>` : '';
+        }).join('')}</div></div>`
       : '';
 
     const emailBodyHtml = `
@@ -3921,23 +4154,23 @@ app.post(['/api/maker-applications/submit', '/api/maker-applications'], async (r
         
         <div style="background-color: #FAF9F6; border: 1px solid #e7e0d8; border-radius: 12px; padding: 18px; margin-bottom: 20px;">
           <h3 style="margin: 0 0 12px 0; color: #1e293b; font-size: 16px;">Applicant Information</h3>
-          <p style="margin: 6px 0; font-size: 14px; color: #334155;"><strong>Full Name:</strong> ${name}</p>
-          <p style="margin: 6px 0; font-size: 14px; color: #334155;"><strong>Email:</strong> <a href="mailto:${contactEmail}" style="color: #C85A32;">${contactEmail}</a></p>
-          <p style="margin: 6px 0; font-size: 14px; color: #334155;"><strong>Phone:</strong> ${contactPhone ? `<a href="tel:${contactPhone}" style="color: #1e293b;">${contactPhone}</a>` : 'Not provided'}</p>
-          <p style="margin: 6px 0; font-size: 14px; color: #334155;"><strong>Studio / Brand:</strong> ${studio}</p>
-          <p style="margin: 6px 0; font-size: 14px; color: #334155;"><strong>Craft Category:</strong> ${craft}</p>
-          <p style="margin: 6px 0; font-size: 14px; color: #334155;"><strong>Application ID:</strong> <code>${insertedDbApp.id}</code></p>
-          <p style="margin: 6px 0; font-size: 14px; color: #334155;"><strong>Submission Date:</strong> ${new Date(insertedDbApp.created_at).toLocaleString('en-IN')}</p>
+          <p style="margin: 6px 0; font-size: 14px; color: #334155;"><strong>Full Name:</strong> ${escapeHtml(name)}</p>
+          <p style="margin: 6px 0; font-size: 14px; color: #334155;"><strong>Email:</strong> <a href="mailto:${escapeHtml(contactEmail)}" style="color: #C85A32;">${escapeHtml(contactEmail)}</a></p>
+          <p style="margin: 6px 0; font-size: 14px; color: #334155;"><strong>Phone:</strong> ${contactPhone ? `<a href="tel:${escapeHtml(contactPhone)}" style="color: #1e293b;">${escapeHtml(contactPhone)}</a>` : 'Not provided'}</p>
+          <p style="margin: 6px 0; font-size: 14px; color: #334155;"><strong>Studio / Brand:</strong> ${escapeHtml(studio)}</p>
+          <p style="margin: 6px 0; font-size: 14px; color: #334155;"><strong>Craft Category:</strong> ${escapeHtml(craft)}</p>
+          <p style="margin: 6px 0; font-size: 14px; color: #334155;"><strong>Application ID:</strong> <code>${escapeHtml(insertedDbApp.id)}</code></p>
+          <p style="margin: 6px 0; font-size: 14px; color: #334155;"><strong>Submission Date:</strong> ${escapeHtml(new Date(insertedDbApp.created_at).toLocaleString('en-IN'))}</p>
         </div>
 
         <div style="background-color: #ffffff; border: 1px solid #e7e0d8; border-radius: 12px; padding: 18px; margin-bottom: 20px;">
           <h4 style="margin: 0 0 8px 0; color: #1e293b; font-size: 14px;">Craft Description & Artist Statement:</h4>
-          <p style="margin: 0; font-size: 13px; color: #475569; line-height: 1.6; white-space: pre-wrap;">${appMsg}</p>
+          <p style="margin: 0; font-size: 13px; color: #475569; line-height: 1.6; white-space: pre-wrap;">${escapeHtml(appMsg)}</p>
           ${photoListHtml}
         </div>
 
         <div style="text-align: center; margin-top: 24px;">
-          <a href="${adminReviewUrl}" style="display: inline-block; background-color: #C85A32; color: #ffffff; font-weight: bold; font-size: 14px; text-decoration: none; padding: 14px 28px; border-radius: 9999px; box-shadow: 0 2px 4px rgba(200, 90, 50, 0.2);">
+          <a href="${escapeHtml(adminReviewUrl)}" style="display: inline-block; background-color: #C85A32; color: #ffffff; font-weight: bold; font-size: 14px; text-decoration: none; padding: 14px 28px; border-radius: 9999px; box-shadow: 0 2px 4px rgba(200, 90, 50, 0.2);">
             Review & Approve in Master Admin Dashboard →
           </a>
         </div>
@@ -3970,19 +4203,33 @@ app.post(['/api/maker-applications/submit', '/api/maker-applications'], async (r
   }
 });
 
-// GET /api/maker-applications
+// GET /api/maker-applications (Authenticated: Admin gets all, applicant gets only their own)
 app.get('/api/maker-applications', async (req: Request, res: Response) => {
   try {
-    const targetUserId = req.query.userId as string;
-    const targetEmail = (req.query.email as string || '').trim().toLowerCase();
+    let authContext: { user: any; profile: any };
+    try {
+      authContext = await getAuthenticatedUser(req);
+    } catch {
+      return res.status(401).json({ success: false, error: 'Authentication required to view maker applications.' });
+    }
 
-    // Query real Supabase maker_applications table
+    const callerRole = String(authContext.profile?.role || 'customer').toLowerCase();
+    const callerEmail = String(authContext.user?.email || '').trim().toLowerCase();
+    const isAdmin = ['master_admin', 'admin'].includes(callerRole);
+
+    const targetUserId = isAdmin ? (req.query.userId as string) : authContext.user.id;
+    const targetEmail = isAdmin ? (req.query.email as string || '').trim().toLowerCase() : callerEmail;
+
     let query = supabaseAdmin
       .from('maker_applications')
       .select('*')
       .order('created_at', { ascending: false });
 
-    if (targetUserId) {
+    if (!isAdmin) {
+      query = callerEmail
+        ? query.or(`user_id.eq.${authContext.user.id},applicant_email.ilike.${callerEmail}`)
+        : query.eq('user_id', authContext.user.id);
+    } else if (targetUserId) {
       query = query.eq('user_id', targetUserId);
     } else if (targetEmail) {
       query = query.ilike('applicant_email', targetEmail);
@@ -3993,17 +4240,17 @@ app.get('/api/maker-applications', async (req: Request, res: Response) => {
       console.warn('[Supabase maker_applications fetch notice]:', error.message);
     }
 
-    let apps = dbApps || [];
-
-    // Fallback merge with disk storage if any local records exist
+    const apps = dbApps || [];
     const diskApps = loadMakerAppsFromDisk();
     const existingIds = new Set(apps.map((a: any) => a.id));
     for (const da of diskApps) {
       if (!existingIds.has(da.id)) {
-        if (!targetUserId || da.user_id === targetUserId) {
-          if (!targetEmail || (da.applicant_email || '').toLowerCase() === targetEmail) {
+        if (!isAdmin) {
+          if (da.user_id === authContext.user.id || (callerEmail && (da.applicant_email || '').toLowerCase() === callerEmail)) {
             apps.push(da);
           }
+        } else if ((!targetUserId || da.user_id === targetUserId) && (!targetEmail || (da.applicant_email || '').toLowerCase() === targetEmail)) {
+          apps.push(da);
         }
       }
     }
@@ -4017,6 +4264,18 @@ app.get('/api/maker-applications', async (req: Request, res: Response) => {
 // POST /api/maker-applications/update-status
 app.post('/api/maker-applications/update-status', async (req: Request, res: Response) => {
   try {
+    let authContext: { user: any; profile: any };
+    try {
+      authContext = await getAuthenticatedUser(req);
+    } catch {
+      return res.status(401).json({ success: false, error: 'Authentication required to review applications.' });
+    }
+
+    const callerRole = String(authContext.profile?.role || 'customer').toLowerCase();
+    if (!['master_admin', 'admin'].includes(callerRole)) {
+      return res.status(403).json({ success: false, error: 'Unauthorized: Master Admin or Admin access required.' });
+    }
+
     const { id, user_id, applicant_id, status } = req.body || {};
     const newStatus = status === 'approved' ? 'approved' : status === 'rejected' ? 'rejected' : 'pending';
     const targetUserId = user_id || applicant_id;
@@ -4423,7 +4682,7 @@ app.post('/api/admin/update-role', async (req: Request, res: Response) => {
       });
     }
 
-    const { targetUserId, userId, email, role, school, full_name, name } = req.body || {};
+    const { targetUserId, userId, email, role, status, school, full_name, name } = req.body || {};
     const cleanUserId = String(targetUserId || userId || '').trim();
     const cleanEmail = String(email || '').trim().toLowerCase();
     const isTargetMaster = cleanEmail === 'ssumollah@gmail.com';
@@ -4609,6 +4868,17 @@ app.get('/api/admin/users', async (req: Request, res: Response) => {
 // Fetches every maker and user profile on the site so the admin can assign products to any creator
 app.get('/api/admin/makers', async (req: Request, res: Response) => {
   try {
+    let authContext: { user: any; profile: any };
+    try {
+      authContext = await getAuthenticatedUser(req);
+    } catch {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    const callerRole = String(authContext.profile?.role || 'customer').toLowerCase();
+    if (!['master_admin', 'admin'].includes(callerRole)) {
+      return res.status(403).json({ success: false, error: 'Unauthorized: Admin privileges required.' });
+    }
+
     // 1. Fetch all profiles from Supabase profiles
     const { data: profiles, error } = await supabaseAdmin
       .from('profiles')
@@ -4803,11 +5073,11 @@ function mapDbRowToProduct(item: any): any {
     title: item.title,
     category: item.category_name || item.category || 'Handicrafts',
     price: Number(item.price || 0),
-    rating: Number(item.rating || 5.0),
-    reviews: Number(item.reviews_count || 1),
+    rating: Number(item.rating || 0),
+    reviews: Number(item.reviews_count || 0),
     maker: item.maker_name || 'Artisan Creator',
-    cls: 'Class 10',
-    school: item.maker_school || 'Fine Arts Studio',
+    cls: 'Artisan Studio',
+    school: item.maker_school || 'Independent Studio',
     image: primary,
     images: allImages,
     stock: item.stock_status || 'In Stock • Made on Demand',
@@ -4883,7 +5153,7 @@ app.get('/api/products/:ref', async (req: Request, res: Response) => {
           price: cat.price,
           stock: cat.stock,
           maker: cat.maker,
-          image: 'https://images.unsplash.com/photo-1513519245088-0e12902e5a38?auto=format&fit=crop&w=800&q=80',
+          image: '',
           category: 'Handmade Crafts',
         },
       });
@@ -4917,7 +5187,7 @@ app.post(['/api/products/save', '/api/products/create', '/api/admin/save-product
     const price = Math.max(0, Number(product.price) || 0);
     const categoryName = String(product.category || product.category_name || 'Handicrafts').trim();
     const makerName = String(product.maker || product.maker_name || 'Artisan Creator').trim();
-    const makerSchool = String(product.school || product.maker_school || 'Fine Arts Studio').trim();
+    const makerSchool = String(product.school || product.maker_school || 'Independent Studio').trim();
     const stockStatus = String(product.stock || product.stock_status || 'In Stock • Made on Demand').trim();
     const description = String(product.description || '').trim();
 
@@ -4973,8 +5243,8 @@ app.post(['/api/products/save', '/api/products/create', '/api/admin/save-product
       maker_name: makerName,
       maker_school: makerSchool,
       stock_status: stockStatus,
-      rating: Number(product.rating || 5.0),
-      reviews_count: Number(product.reviews || product.reviews_count || 1),
+      rating: Number(product.rating || 0),
+      reviews_count: Number(product.reviews || product.reviews_count || 0),
       is_published: true,
       updated_at: new Date().toISOString(),
     };
@@ -5083,6 +5353,17 @@ app.post(['/api/products/save', '/api/products/create', '/api/admin/save-product
 // DELETE /api/products/:id
 app.delete('/api/products/:id', async (req: Request, res: Response) => {
   try {
+    let authContext: { user: any; profile: any };
+    try {
+      authContext = await getAuthenticatedUser(req);
+    } catch {
+      return res.status(401).json({ success: false, error: 'Authentication required to delete products.' });
+    }
+    const isAdmin = ['admin', 'master_admin'].includes(String(authContext.profile?.role || '').toLowerCase());
+    if (!isAdmin) {
+      return res.status(403).json({ success: false, error: 'Unauthorized: Admin privileges required.' });
+    }
+
     const rawRef = String(req.params.id || '').trim();
     if (!rawRef) {
       return res.status(400).json({ success: false, error: 'Product ID is required.' });
@@ -5126,19 +5407,35 @@ app.delete('/api/products/:id', async (req: Request, res: Response) => {
 });
 
 // -------------------------------------------------------------
-// Vite Dev Middleware or Production Static Handler
+// Debug schema route (Master Admin only)
 // -------------------------------------------------------------
-app.get('/api/debug/schema', async (_req, res) => {
-  const { data, error } = await supabaseAdmin.from('products').select('*').limit(1);
-  res.json({ data, error });
+app.get('/api/debug/schema', async (req: Request, res: Response) => {
+  const auth = await verifyMasterAdmin(req);
+  if (!auth.authorized) {
+    return res.status(403).json({ error: 'Unauthorized: Master Admin access required.' });
+  }
+  const { data, error } = await supabaseAdmin.from('products').select('id, title, slug').limit(1);
+  return res.json({ data, error });
 });
 
 // -------------------------------------------------------------
-// API Route: Atomic Maker Acceptance
+// API Route: Atomic Maker Acceptance (Authenticated Maker or Admin)
 // -------------------------------------------------------------
 app.post('/api/maker/accept', async (req: Request, res: Response) => {
   try {
-    const { orderId, makerId, makerName } = req.body || {};
+    let authContext: { user: any; profile: any };
+    try {
+      authContext = await getAuthenticatedUser(req);
+    } catch {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+
+    const verifiedRole = String(authContext.profile?.role || 'customer').toLowerCase();
+    if (!['maker', 'admin', 'master_admin'].includes(verifiedRole)) {
+      return res.status(403).json({ success: false, error: 'Unauthorized: Maker or Admin role required.' });
+    }
+
+    const { orderId, makerName } = req.body || {};
     const cleanRef = String(orderId || '').trim();
     if (!cleanRef) {
       return res.status(400).json({ success: false, error: 'Order reference is required.' });
@@ -5154,16 +5451,23 @@ app.post('/api/maker/accept', async (req: Request, res: Response) => {
       return res.status(404).json({ success: false, error: 'Order not found.' });
     }
 
+    if (verifiedRole === 'maker' && existing.makerId && String(existing.makerId) !== String(authContext.user.id)) {
+      return res.status(403).json({ success: false, error: 'Unauthorized: Order is already assigned to another maker.' });
+    }
+
     const eligibleStatuses = ['awaiting_maker_acceptance', 'order_placed', 'new', 'paid', 'pending'];
     if (!eligibleStatuses.includes(String(existing.status || '').toLowerCase())) {
       return res.status(409).json({ success: false, error: 'Order already accepted by another maker or not available.' });
     }
 
+    const effectiveMakerId = existing.makerId || (verifiedRole === 'maker' ? authContext.user.id : existing.makerId);
+    const effectiveMakerName = makerName || authContext.profile?.full_name || existing.makerName || 'Artisan Maker';
+
     const updatedOrder = {
       ...existing,
       status: 'accepted',
-      makerId: isValidUuid(makerId) ? makerId : existing.makerId,
-      makerName: makerName || existing.makerName,
+      makerId: effectiveMakerId,
+      makerName: effectiveMakerName,
       acceptedAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       statusHistory: [
@@ -5173,8 +5477,8 @@ app.post('/api/maker/accept', async (req: Request, res: Response) => {
           orderId: existing.id,
           fromStatus: existing.status,
           toStatus: 'accepted',
-          actorName: makerName || 'Artisan Maker',
-          actorRole: 'maker',
+          actorName: effectiveMakerName,
+          actorRole: verifiedRole,
           note: 'Maker accepted order and scheduled crafting',
           createdAt: new Date().toISOString(),
         },
@@ -5195,7 +5499,19 @@ app.post('/api/maker/accept', async (req: Request, res: Response) => {
 
 app.post('/api/maker/update-status', async (req: Request, res: Response) => {
   try {
-    const { orderId, status, makerId, actorName, note } = req.body || {};
+    let authContext: { user: any; profile: any };
+    try {
+      authContext = await getAuthenticatedUser(req);
+    } catch {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+
+    const verifiedRole = String(authContext.profile?.role || 'customer').toLowerCase();
+    if (!['maker', 'admin', 'master_admin'].includes(verifiedRole)) {
+      return res.status(403).json({ success: false, error: 'Unauthorized: Maker or Admin role required.' });
+    }
+
+    const { orderId, status, actorName, note } = req.body || {};
     const cleanRef = String(orderId || '').trim();
     if (!cleanRef || !status) {
       return res.status(400).json({ success: false, error: 'orderId and status are required.' });
@@ -5207,14 +5523,18 @@ app.post('/api/maker/update-status', async (req: Request, res: Response) => {
         (o) => String(o.orderNumber || '').toLowerCase() === cleanRef.toLowerCase() || String(o.id) === cleanRef
       );
 
-    if (!existing || (existing.makerId && makerId && existing.makerId !== makerId)) {
-      return res.status(403).json({ success: false, error: 'Unauthorized or invalid order.' });
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Order not found.' });
+    }
+
+    if (verifiedRole === 'maker' && existing.makerId && String(existing.makerId) !== String(authContext.user.id)) {
+      return res.status(403).json({ success: false, error: 'Unauthorized: Order belongs to another maker.' });
     }
 
     const updatedOrder = {
       ...existing,
       status,
-      makerId: existing.makerId || (isValidUuid(makerId) ? makerId : undefined),
+      makerId: existing.makerId || (verifiedRole === 'maker' ? authContext.user.id : undefined),
       updatedAt: new Date().toISOString(),
       statusHistory: [
         ...(Array.isArray(existing.statusHistory) ? existing.statusHistory : []),
@@ -5223,8 +5543,8 @@ app.post('/api/maker/update-status', async (req: Request, res: Response) => {
           orderId: existing.id,
           fromStatus: existing.status,
           toStatus: status,
-          actorName: actorName || existing.makerName || 'Artisan Maker',
-          actorRole: 'maker',
+          actorName: actorName || authContext.profile?.full_name || existing.makerName || 'Artisan Maker',
+          actorRole: verifiedRole,
           note: note || `Maker moved order to ${status}`,
           createdAt: new Date().toISOString(),
         },
@@ -5621,23 +5941,23 @@ app.post('/api/contact/submit', async (req: Request, res: Response) => {
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #faf9f6; border: 1px solid #e7e0d8; border-radius: 16px; overflow: hidden; padding: 24px; color: #1e293b;">
             <div style="border-bottom: 2px solid #C85A32; padding-bottom: 12px; margin-bottom: 16px;">
               <h2 style="margin: 0; color: #1e293b; font-size: 20px;">ArtisansKart — New Contact Inquiry</h2>
-              <p style="margin: 4px 0 0; color: #C85A32; font-weight: bold; font-size: 13px;">${departmentName} (${targetEmail})</p>
+              <p style="margin: 4px 0 0; color: #C85A32; font-weight: bold; font-size: 13px;">${escapeHtml(departmentName)} (${escapeHtml(targetEmail)})</p>
             </div>
             <table style="width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 16px;">
-              <tr><td style="padding: 6px 0; color: #64748b; width: 140px;"><strong>Inquiry ID:</strong></td><td>${inquiryId}</td></tr>
-              <tr><td style="padding: 6px 0; color: #64748b;"><strong>Name:</strong></td><td>${trimmedName}</td></tr>
-              <tr><td style="padding: 6px 0; color: #64748b;"><strong>Email:</strong></td><td><a href="mailto:${trimmedEmail}" style="color: #C85A32;">${trimmedEmail}</a></td></tr>
-              ${phone ? `<tr><td style="padding: 6px 0; color: #64748b;"><strong>Phone:</strong></td><td>${phone}</td></tr>` : ''}
-              ${orderNumber ? `<tr><td style="padding: 6px 0; color: #64748b;"><strong>Order Number:</strong></td><td>${orderNumber}</td></tr>` : ''}
-              ${studioName ? `<tr><td style="padding: 6px 0; color: #64748b;"><strong>Studio / Guild:</strong></td><td>${studioName}</td></tr>` : ''}
-              ${craftSpecialty ? `<tr><td style="padding: 6px 0; color: #64748b;"><strong>Craft Specialty:</strong></td><td>${craftSpecialty}</td></tr>` : ''}
-              <tr><td style="padding: 6px 0; color: #64748b;"><strong>Subject:</strong></td><td><strong>${trimmedSubject}</strong></td></tr>
+              <tr><td style="padding: 6px 0; color: #64748b; width: 140px;"><strong>Inquiry ID:</strong></td><td>${escapeHtml(inquiryId)}</td></tr>
+              <tr><td style="padding: 6px 0; color: #64748b;"><strong>Name:</strong></td><td>${escapeHtml(trimmedName)}</td></tr>
+              <tr><td style="padding: 6px 0; color: #64748b;"><strong>Email:</strong></td><td><a href="mailto:${escapeHtml(trimmedEmail)}" style="color: #C85A32;">${escapeHtml(trimmedEmail)}</a></td></tr>
+              ${phone ? `<tr><td style="padding: 6px 0; color: #64748b;"><strong>Phone:</strong></td><td>${escapeHtml(phone)}</td></tr>` : ''}
+              ${orderNumber ? `<tr><td style="padding: 6px 0; color: #64748b;"><strong>Order Number:</strong></td><td>${escapeHtml(orderNumber)}</td></tr>` : ''}
+              ${studioName ? `<tr><td style="padding: 6px 0; color: #64748b;"><strong>Studio / Guild:</strong></td><td>${escapeHtml(studioName)}</td></tr>` : ''}
+              ${craftSpecialty ? `<tr><td style="padding: 6px 0; color: #64748b;"><strong>Craft Specialty:</strong></td><td>${escapeHtml(craftSpecialty)}</td></tr>` : ''}
+              <tr><td style="padding: 6px 0; color: #64748b;"><strong>Subject:</strong></td><td><strong>${escapeHtml(trimmedSubject)}</strong></td></tr>
             </table>
             <div style="background: #ffffff; border: 1px solid #e7e0d8; border-radius: 12px; padding: 16px; margin-bottom: 16px;">
               <h4 style="margin: 0 0 8px; color: #64748b; font-size: 12px; text-transform: uppercase;">Message:</h4>
-              <p style="margin: 0; font-size: 14px; line-height: 1.6; white-space: pre-wrap; color: #334155;">${trimmedMessage}</p>
+              <p style="margin: 0; font-size: 14px; line-height: 1.6; white-space: pre-wrap; color: #334155;">${escapeHtml(trimmedMessage)}</p>
             </div>
-            <p style="font-size: 12px; color: #94a3b8; margin: 0; text-align: center;">Received at ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</p>
+            <p style="font-size: 12px; color: #94a3b8; margin: 0; text-align: center;">Received at ${escapeHtml(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }))} IST</p>
           </div>
         `;
 
@@ -5702,6 +6022,376 @@ app.get('/api/contact/inquiries', async (req: Request, res: Response) => {
     return res.json({ success: true, count: inquiries.length, inquiries });
   } catch (err: any) {
     console.error('❌ [GET /api/contact/inquiries Error]:', err.message);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// Public Real Reviews Storage & Query (/api/reviews)
+// Never invents ratings or reviews; computes strictly from genuine submissions.
+// -------------------------------------------------------------
+interface PersistedReview {
+  id: string;
+  productId: number;
+  productUuid?: string;
+  productTitle?: string;
+  makerSlug?: string;
+  authorName: string;
+  authorCity?: string;
+  rating: number;
+  comment: string;
+  verifiedPurchase: boolean;
+  createdAt: string;
+}
+
+const REVIEWS_FILE_PATH = path.resolve(__dirname, 'data', 'reviews.json');
+
+async function loadPersistedReviews(): Promise<PersistedReview[]> {
+  try {
+    const { data, error } = await supabaseReadClient
+      .from('site_settings')
+      .select('value')
+      .eq('key', 'product_reviews_v1')
+      .maybeSingle();
+
+    if (!error && Array.isArray(data?.value)) {
+      return data.value as PersistedReview[];
+    }
+  } catch {}
+
+  try {
+    if (fs.existsSync(REVIEWS_FILE_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(REVIEWS_FILE_PATH, 'utf-8'));
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+
+  return [];
+}
+
+async function savePersistedReviews(reviews: PersistedReview[]): Promise<void> {
+  if (hasServiceRoleKey) {
+    try {
+      await supabaseAdmin
+        .from('site_settings')
+        .upsert(
+          { key: 'product_reviews_v1', value: reviews.slice(0, 1000), updated_at: new Date().toISOString() },
+          { onConflict: 'key' }
+        );
+      return;
+    } catch {}
+  }
+
+  try {
+    const dir = path.dirname(REVIEWS_FILE_PATH);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(REVIEWS_FILE_PATH, JSON.stringify(reviews.slice(0, 1000), null, 2), 'utf-8');
+  } catch {}
+}
+
+app.get('/api/reviews', async (req: Request, res: Response) => {
+  try {
+    const productIdParam = Number(req.query.productId);
+    const productUuidParam = String(req.query.productUuid || '').trim();
+    const makerSlugParam = String(req.query.makerSlug || '').trim().toLowerCase();
+
+    const allReviews = await loadPersistedReviews();
+    const filtered = allReviews.filter((r) => {
+      if (productIdParam && Number(r.productId) !== productIdParam && (!productUuidParam || r.productUuid !== productUuidParam)) {
+        return false;
+      }
+      if (!productIdParam && productUuidParam && r.productUuid !== productUuidParam) {
+        return false;
+      }
+      if (makerSlugParam && String(r.makerSlug || '').toLowerCase() !== makerSlugParam) {
+        return false;
+      }
+      return true;
+    });
+
+    const reviewCount = filtered.length;
+    const averageRating =
+      reviewCount > 0
+        ? Math.round((filtered.reduce((s, r) => s + Number(r.rating || 0), 0) / reviewCount) * 10) / 10
+        : 0;
+
+    return res.json({
+      success: true,
+      count: reviewCount,
+      averageRating,
+      reviews: filtered,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/reviews', async (req: Request, res: Response) => {
+  try {
+    const authContext = await getOptionalAuthContext(req);
+    const {
+      productId,
+      productUuid,
+      productTitle,
+      makerSlug,
+      authorName,
+      authorCity,
+      rating,
+      comment,
+      orderNumber,
+    } = req.body || {};
+
+    const cleanName = String(authorName || authContext?.profile?.full_name || '').trim();
+    const cleanComment = String(comment || '').trim();
+    const numRating = Math.round(Number(rating));
+    const numProductId = Number(productId) || 0;
+
+    if (cleanName.length < 2 || cleanName.length > 80) {
+      return res.status(400).json({ success: false, error: 'Please enter your name (2-80 characters).' });
+    }
+    if (!Number.isFinite(numRating) || numRating < 1 || numRating > 5) {
+      return res.status(400).json({ success: false, error: 'Rating must be between 1 and 5 stars.' });
+    }
+    if (cleanComment.length < 5 || cleanComment.length > 1000) {
+      return res.status(400).json({ success: false, error: 'Review comment must be between 5 and 1000 characters.' });
+    }
+
+    let verifiedPurchase = false;
+    const cleanOrderNum = String(orderNumber || '').trim();
+    if (cleanOrderNum || authContext?.user?.id || authContext?.user?.email) {
+      try {
+        if (hasServiceRoleKey) {
+          let orderMatch: any = null;
+          if (cleanOrderNum) {
+            const { data } = await supabaseAdmin
+              .from('orders')
+              .select('id, order_number, customer_id, customer_email, order_items(product_id, title)')
+              .ilike('order_number', cleanOrderNum)
+              .maybeSingle();
+            orderMatch = data;
+          } else if (authContext?.user?.id) {
+            const { data } = await supabaseAdmin
+              .from('orders')
+              .select('id, order_number, order_items(product_id, title)')
+              .eq('customer_id', authContext.user.id);
+            if (Array.isArray(data)) {
+              orderMatch = data.find((ord: any) =>
+                Array.isArray(ord.order_items) &&
+                ord.order_items.some(
+                  (it: any) =>
+                    (productUuid && String(it.product_id) === String(productUuid)) ||
+                    (productTitle && String(it.title || '').toLowerCase() === String(productTitle).toLowerCase())
+                )
+              );
+            }
+          }
+          if (orderMatch) {
+            verifiedPurchase = true;
+          }
+        }
+      } catch {}
+    }
+
+    const reviewRecord: PersistedReview = {
+      id: `rev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      productId: numProductId,
+      productUuid: productUuid ? String(productUuid) : undefined,
+      productTitle: productTitle ? String(productTitle) : undefined,
+      makerSlug: makerSlug ? toUrlSlug(String(makerSlug)) : undefined,
+      authorName: cleanName,
+      authorCity: authorCity ? String(authorCity).trim().slice(0, 60) : undefined,
+      rating: numRating,
+      comment: cleanComment,
+      verifiedPurchase,
+      createdAt: new Date().toISOString(),
+    };
+
+    const existing = await loadPersistedReviews();
+    const updated = [reviewRecord, ...existing];
+    await savePersistedReviews(updated);
+
+    return res.status(201).json({ success: true, review: reviewRecord });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// Public Non-PII Maker Directory & Storefronts (/api/makers/public)
+// Builds real creator storefronts without leaking emails, phones, or payout UPIs.
+// -------------------------------------------------------------
+async function buildPublicMakersDirectory() {
+  const [{ data: dbProducts }, { data: dbProfiles }, { data: dbApps }, allReviews] = await Promise.all([
+    supabaseReadClient.from('products').select('*').order('created_at', { ascending: false }),
+    hasServiceRoleKey
+      ? supabaseAdmin.from('profiles').select('id, full_name, role, school, bio, avatar_url').in('role', ['maker', 'admin'])
+      : supabaseReadClient.from('profiles').select('id, full_name, role, school, bio, avatar_url').eq('role', 'maker'),
+    hasServiceRoleKey
+      ? supabaseAdmin.from('maker_applications').select('user_id, applicant_name, studio_name, craft_type, status').eq('status', 'approved')
+      : Promise.resolve({ data: [] as any[] }),
+    loadPersistedReviews(),
+  ]);
+
+  const products = (dbProducts || []).filter((p: any) => p.is_published !== false).map(mapDbRowToProduct);
+  const profiles = Array.isArray(dbProfiles) ? dbProfiles : [];
+  const approvedApps = Array.isArray(dbApps) ? dbApps : [];
+
+  const profileById = new Map<string, any>();
+  const approvedUserIds = new Set<string>();
+  profiles.forEach((p: any) => {
+    profileById.set(String(p.id), p);
+    if (String(p.role || '').toLowerCase() === 'maker') {
+      approvedUserIds.add(String(p.id));
+    }
+  });
+  approvedApps.forEach((a: any) => {
+    if (a.user_id) approvedUserIds.add(String(a.user_id));
+  });
+
+  const storefrontMap = new Map<string, any>();
+
+  // First seed storefronts from approved maker profiles
+  for (const prof of profiles) {
+    if (String(prof.role || '').toLowerCase() !== 'maker') continue;
+    const displayName = String(prof.full_name || 'Artisan Creator').trim();
+    const slug = toUrlSlug(displayName) || `maker-${String(prof.id).slice(0, 8)}`;
+    const appInfo = approvedApps.find((a: any) => String(a.user_id) === String(prof.id));
+
+    storefrontMap.set(slug, {
+      id: prof.id,
+      slug,
+      name: displayName,
+      studio: String(prof.school || appInfo?.studio_name || 'Independent Craft Studio').trim(),
+      craftSpecialty: String(appInfo?.craft_type || 'Handmade Artisan Crafts').trim(),
+      bio: String(prof.bio || '').trim(),
+      avatarUrl: prof.avatar_url || '',
+      isApproved: true,
+      products: [] as any[],
+    });
+  }
+
+  // Group all published products under their maker storefront
+  for (const prod of products) {
+    const linkedProfile = prod.makerId ? profileById.get(String(prod.makerId)) : null;
+    const makerName = String(linkedProfile?.full_name || prod.maker || 'Independent Artisan').trim();
+    const slug = toUrlSlug(makerName) || 'independent-artisan';
+
+    let entry = storefrontMap.get(slug);
+    if (!entry) {
+      const isApproved = Boolean(prod.makerId && approvedUserIds.has(String(prod.makerId)));
+      entry = {
+        id: prod.makerId || slug,
+        slug,
+        name: makerName,
+        studio: String(linkedProfile?.school || prod.school || 'Independent Craft Studio').trim(),
+        craftSpecialty: prod.category || 'Handmade Crafts',
+        bio: String(linkedProfile?.bio || '').trim(),
+        avatarUrl: linkedProfile?.avatar_url || '',
+        isApproved,
+        products: [] as any[],
+      };
+      storefrontMap.set(slug, entry);
+    }
+
+    entry.products.push(prod);
+    if (entry.craftSpecialty === 'Handmade Artisan Crafts' && prod.category) {
+      entry.craftSpecialty = prod.category;
+    }
+  }
+
+  const storefronts = Array.from(storefrontMap.values()).map((s) => {
+    const makerProductIds = new Set(s.products.map((p: any) => Number(p.id)));
+    const makerProductUuids = new Set(s.products.map((p: any) => String(p.uuid || '')));
+    const matchingReviews = allReviews.filter(
+      (r) =>
+        r.makerSlug === s.slug ||
+        makerProductIds.has(Number(r.productId)) ||
+        (r.productUuid && makerProductUuids.has(String(r.productUuid)))
+    );
+    const reviewCount = matchingReviews.length;
+    const averageRating =
+      reviewCount > 0
+        ? Math.round((matchingReviews.reduce((acc, r) => acc + Number(r.rating || 0), 0) / reviewCount) * 10) / 10
+        : 0;
+
+    return {
+      ...s,
+      productsCount: s.products.length,
+      reviewCount,
+      averageRating,
+      categories: Array.from(new Set(s.products.map((p: any) => p.category).filter(Boolean))),
+      reviews: matchingReviews.slice(0, 12),
+    };
+  });
+
+  storefronts.sort((a, b) => b.productsCount - a.productsCount || a.name.localeCompare(b.name));
+  return {
+    storefronts,
+    publishedProductsCount: products.length,
+    approvedMakersCount: approvedUserIds.size,
+    activeMakersCount: storefronts.filter((s) => s.productsCount > 0).length,
+    totalMakersProfilesCount: profiles.filter((p: any) => String(p.role || '').toLowerCase() === 'maker').length,
+    verifiedReviewsCount: allReviews.length,
+  };
+}
+
+app.get('/api/makers/public', async (_req: Request, res: Response) => {
+  try {
+    const directory = await buildPublicMakersDirectory();
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    return res.json({
+      success: true,
+      count: directory.storefronts.length,
+      makers: directory.storefronts,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/makers/public/:slug', async (req: Request, res: Response) => {
+  try {
+    const targetSlug = toUrlSlug(String(req.params.slug || ''));
+    const directory = await buildPublicMakersDirectory();
+    const matched = directory.storefronts.find(
+      (m) => m.slug === targetSlug || String(m.id).toLowerCase() === String(req.params.slug || '').toLowerCase()
+    );
+
+    if (!matched) {
+      return res.status(404).json({ success: false, error: 'Maker storefront not found.' });
+    }
+
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    return res.json({ success: true, maker: matched });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// Verified Marketplace Counts Endpoint (/api/marketplace/stats)
+// Strictly factual DB-derived counts without inflated or invented claims.
+// -------------------------------------------------------------
+app.get('/api/marketplace/stats', async (_req: Request, res: Response) => {
+  try {
+    const [directory, makerEarningPercent] = await Promise.all([
+      buildPublicMakersDirectory(),
+      getAuthoritativeMakerCommissionPercent(),
+    ]);
+
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    return res.json({
+      success: true,
+      stats: {
+        publishedProductsCount: directory.publishedProductsCount,
+        registeredMakersCount: directory.totalMakersProfilesCount,
+        approvedMakersCount: directory.approvedMakersCount,
+        activeMakersCount: directory.activeMakersCount,
+        verifiedReviewsCount: directory.verifiedReviewsCount,
+        makerEarningPercent,
+      },
+    });
+  } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
 });

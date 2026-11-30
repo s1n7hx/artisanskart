@@ -39,6 +39,7 @@ import {
   lookupPostalPincode,
   checkCourierAvailability,
 } from '../services/ecommerce';
+import { SEO } from '../components/SEO';
 
 export const CheckoutPage: React.FC = () => {
   const navigate = useNavigate();
@@ -770,6 +771,12 @@ export const CheckoutPage: React.FC = () => {
   // =========================================================
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8">
+      <SEO
+        title="Checkout & Order Placement | ArtisansKart"
+        description="Complete your ArtisansKart handmade craft purchase securely via Razorpay."
+        canonicalPath="/checkout"
+        noIndex
+      />
       {/* Header & Back Link */}
       <div className="flex items-center justify-between border-b border-[#e7e0d8] pb-4">
         <div>
@@ -1372,8 +1379,12 @@ export const CheckoutPage: React.FC = () => {
               )}
             </button>
 
-            <p className="text-[11px] text-center text-slate-400">
-              By confirming, you agree to ArtisansKart's Terms of Sale (All Sales Final) and Artisan Creator Guarantee.
+            <p className="text-[11px] text-center text-slate-500 leading-relaxed">
+              By placing this order, you agree to ArtisansKart&apos;s{' '}
+              <Link to="/terms-and-conditions" className="text-[#C85A32] hover:underline font-semibold">Terms &amp; Conditions</Link>,{' '}
+              <Link to="/shipping-policy" className="text-[#C85A32] hover:underline font-semibold">Shipping Policy</Link>,{' '}
+              <Link to="/returns-refund-policy" className="text-[#C85A32] hover:underline font-semibold">Returns Policy</Link>, and{' '}
+              <Link to="/privacy-policy" className="text-[#C85A32] hover:underline font-semibold">Privacy Policy</Link>.
             </p>
           </div>
         </div>

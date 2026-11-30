@@ -5,6 +5,9 @@ User-agent: *
 Allow: /
 Disallow: /admin
 Disallow: /maker
+Disallow: /login
+Disallow: /pending-approval
+Disallow: /order-confirmation
 Disallow: /api/
 Disallow: /checkout
 Disallow: /auth/callback

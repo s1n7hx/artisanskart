@@ -1,4 +1,5 @@
 import { OrderStatus } from '../types';
+import { supabase } from './supabase';
 
 export async function updateOrderStatus(
   orderId: string,
@@ -9,9 +10,15 @@ export async function updateOrderStatus(
     estimatedDelivery?: string;
   }
 ) {
+  const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (session?.access_token) {
+    headers['Authorization'] = `Bearer ${session.access_token}`;
+  }
+
   const res = await fetch('/api/orders/update-status', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({
       orderId,
       newStatus,

@@ -11,6 +11,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { signInWithGoogle as supabaseSignInWithGoogle } from '../services/supabase';
 import { maskEmail } from '../types';
+import { SEO } from '../components/SEO';
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
@@ -60,6 +61,12 @@ export const LoginPage: React.FC = () => {
 
   return (
     <div className="min-h-[85vh] bg-[#FAF9F6] text-slate-800 flex items-center justify-center px-4 sm:px-6 lg:px-8 py-12">
+      <SEO
+        title="Sign In | ArtisansKart"
+        description="Sign in securely with Google to track orders or manage your creator account."
+        canonicalPath="/login"
+        noIndex
+      />
       <div className="max-w-md w-full space-y-8 bg-white p-8 sm:p-10 rounded-3xl border border-[#e7e0d8] shadow-xl">
         {/* Header Branding */}
         <div className="text-center space-y-3">

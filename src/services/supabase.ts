@@ -598,7 +598,12 @@ export async function submitMakerApplication(payload: {
 
 export async function fetchAllMakerApplications(): Promise<MakerApplicationItem[]> {
   try {
-    const res = await fetch('/api/maker-applications');
+    const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+    const headers: Record<string, string> = {};
+    if (session?.access_token) {
+      headers['Authorization'] = `Bearer ${session.access_token}`;
+    }
+    const res = await fetch('/api/maker-applications', { headers });
     if (res.ok) {
       const data = await res.json();
       if (data.applications && Array.isArray(data.applications)) {
@@ -627,9 +632,15 @@ export async function reviewMakerApplication(
   targetUserId: string,
   newStatus: 'approved' | 'rejected'
 ) {
+  const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (session?.access_token) {
+    headers['Authorization'] = `Bearer ${session.access_token}`;
+  }
+
   const res = await fetch('/api/maker-applications/update-status', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ id: appId, user_id: targetUserId, status: newStatus }),
   });
 
@@ -909,11 +920,11 @@ export async function fetchSupabaseProducts(): Promise<Product[] | null> {
         title: item.title,
         category: item.category_name || item.category || 'Handicrafts',
         price: Number(item.price || 0),
-        rating: Number(item.rating || 5.0),
-        reviews: item.reviews_count || 1,
+        rating: Number(item.rating || 0),
+        reviews: Number(item.reviews_count || 0),
         maker: item.maker_name || 'Artisan Creator',
-        cls: 'Class 10',
-        school: item.maker_school || 'Fine Arts Studio',
+        cls: 'Artisan Studio',
+        school: item.maker_school || 'Independent Studio',
         image: primary,
         images: allImages,
         stock: item.stock_status || 'In Stock • Made on Demand',
@@ -936,11 +947,17 @@ export async function upsertProductInSupabase(product: Product, makerId?: string
     makerId: makerId || product.makerId,
   };
 
-  // 1. Try server API endpoint with service role bypass
+  // 1. Try server API endpoint with service role bypass + verified Bearer session
   try {
+    const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (session?.access_token) {
+      headers['Authorization'] = `Bearer ${session.access_token}`;
+    }
+
     const res = await fetch('/api/products/save', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload),
     });
 
@@ -974,10 +991,10 @@ export async function upsertProductInSupabase(product: Product, makerId?: string
       image_url: primary,
       gallery_urls: gallery,
       maker_name: product.maker || 'Artisan Creator',
-      maker_school: product.school || 'Fine Arts Studio',
+      maker_school: product.school || 'Independent Studio',
       stock_status: product.stock || 'In Stock • Made on Demand',
-      rating: Number(product.rating || 5.0),
-      reviews_count: Number(product.reviews || 1),
+      rating: Number(product.rating || 0),
+      reviews_count: Number(product.reviews || 0),
       is_published: true,
       updated_at: new Date().toISOString(),
     };
@@ -1007,9 +1024,14 @@ export async function upsertProductInSupabase(product: Product, makerId?: string
 }
 
 export async function deleteProductFromSupabase(id: number | string) {
-  // 1. Try server API endpoint
+  // 1. Try server API endpoint with Bearer token
   try {
-    const res = await fetch(`/api/products/${id}`, { method: 'DELETE' });
+    const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+    const headers: Record<string, string> = {};
+    if (session?.access_token) {
+      headers['Authorization'] = `Bearer ${session.access_token}`;
+    }
+    const res = await fetch(`/api/products/${id}`, { method: 'DELETE', headers });
     if (res.ok) {
       const data = await res.json();
       if (data.success) return true;
@@ -1048,9 +1070,15 @@ function hashCode(str: string): number {
 }
 
 export async function clearOrdersApi(mode: 'test' | 'all', email: string, confirmationText?: string) {
+  const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (session?.access_token) {
+    headers['Authorization'] = `Bearer ${session.access_token}`;
+  }
+
   const res = await fetch('/api/admin/clear-orders', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ mode, email, confirmationText }),
   });
   const data = await res.json().catch(() => ({}));
@@ -1224,7 +1252,6 @@ export async function fetchContactInquiries(adminEmail?: string): Promise<{ succ
     const res = await fetch('/api/contact/inquiries', {
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(adminEmail ? { 'x-admin-email': adminEmail } : {}),
       },
     });
 
@@ -1232,6 +1259,141 @@ export async function fetchContactInquiries(adminEmail?: string): Promise<{ succ
     return json;
   } catch (err: any) {
     return { success: false, error: err.message || 'Failed to fetch inquiries' };
+  }
+}
+
+// -------------------------------------------------------------
+// Verified Marketplace Counts, Public Maker Storefronts & Reviews
+// -------------------------------------------------------------
+export interface MarketplaceStats {
+  publishedProductsCount: number;
+  registeredMakersCount: number;
+  approvedMakersCount: number;
+  activeMakersCount: number;
+  verifiedReviewsCount: number;
+  makerEarningPercent: number;
+}
+
+export interface PublicMakerStorefront {
+  id: string;
+  slug: string;
+  name: string;
+  studio: string;
+  craftSpecialty: string;
+  bio: string;
+  avatarUrl: string;
+  isApproved: boolean;
+  productsCount: number;
+  reviewCount: number;
+  averageRating: number;
+  categories: string[];
+  products: Product[];
+  reviews?: PersistedProductReview[];
+}
+
+export interface PersistedProductReview {
+  id: string;
+  productId: number;
+  productUuid?: string;
+  productTitle?: string;
+  makerSlug?: string;
+  authorName: string;
+  authorCity?: string;
+  rating: number;
+  comment: string;
+  verifiedPurchase: boolean;
+  createdAt: string;
+}
+
+export async function fetchMarketplaceStats(): Promise<MarketplaceStats | null> {
+  try {
+    const res = await fetch('/api/marketplace/stats');
+    if (res.ok) {
+      const json = await res.json();
+      if (json.success && json.stats) return json.stats;
+    }
+  } catch {}
+  return null;
+}
+
+export async function fetchPublicMakers(): Promise<PublicMakerStorefront[]> {
+  try {
+    const res = await fetch('/api/makers/public');
+    if (res.ok) {
+      const json = await res.json();
+      if (json.success && Array.isArray(json.makers)) return json.makers;
+    }
+  } catch {}
+  return [];
+}
+
+export async function fetchPublicMakerBySlug(slug: string): Promise<PublicMakerStorefront | null> {
+  try {
+    const res = await fetch(`/api/makers/public/${encodeURIComponent(slug)}`);
+    if (res.ok) {
+      const json = await res.json();
+      if (json.success && json.maker) return json.maker;
+    }
+  } catch {}
+  return null;
+}
+
+export async function fetchProductReviewsApi(params?: {
+  productId?: number;
+  productUuid?: string;
+  makerSlug?: string;
+}): Promise<{ reviews: PersistedProductReview[]; averageRating: number; count: number }> {
+  try {
+    const qs = new URLSearchParams();
+    if (params?.productId) qs.set('productId', String(params.productId));
+    if (params?.productUuid) qs.set('productUuid', params.productUuid);
+    if (params?.makerSlug) qs.set('makerSlug', params.makerSlug);
+
+    const res = await fetch(`/api/reviews${qs.toString() ? `?${qs.toString()}` : ''}`);
+    if (res.ok) {
+      const json = await res.json();
+      if (json.success) {
+        return {
+          reviews: Array.isArray(json.reviews) ? json.reviews : [],
+          averageRating: Number(json.averageRating || 0),
+          count: Number(json.count || 0),
+        };
+      }
+    }
+  } catch {}
+  return { reviews: [], averageRating: 0, count: 0 };
+}
+
+export async function submitProductReviewApi(payload: {
+  productId: number;
+  productUuid?: string;
+  productTitle?: string;
+  makerSlug?: string;
+  authorName: string;
+  authorCity?: string;
+  rating: number;
+  comment: string;
+  orderNumber?: string;
+}): Promise<{ success: boolean; review?: PersistedProductReview; error?: string }> {
+  try {
+    const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (session?.access_token) {
+      headers['Authorization'] = `Bearer ${session.access_token}`;
+    }
+
+    const res = await fetch('/api/reviews', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { success: false, error: json.error || 'Could not save review.' };
+    }
+    return { success: true, review: json.review };
+  } catch (err: any) {
+    return { success: false, error: err.message || 'Network error saving review.' };
   }
 }
 

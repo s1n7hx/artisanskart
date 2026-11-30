@@ -18,7 +18,7 @@ import {
   Filter,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { CollectionItem, Product, getProductSlug } from '../types';
+import { CollectionItem, Product, getProductSlug, slugify } from '../types';
 import {
   fetchCollections,
   saveCollection,
@@ -530,7 +530,12 @@ export const CollectionsPage: React.FC = () => {
                             <div>
                               <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
                                 <span className="font-semibold">{product.category}</span>
-                                <span>by {product.maker}</span>
+                                <Link
+                                  to={`/makers/${slugify(product.maker || 'independent-artisan')}`}
+                                  className="hover:text-[#C85A32] hover:underline truncate max-w-[130px]"
+                                >
+                                  by {product.maker}
+                                </Link>
                               </div>
                               <Link
                                 to={productUrl}
@@ -586,10 +591,10 @@ export const CollectionsPage: React.FC = () => {
       {/* Sustainable Craft Pledge Footer Strip */}
       <section className="bg-[#FAF9F6] rounded-3xl p-8 border border-[#e7e0d8] text-center space-y-2">
         <h3 className="text-base font-black text-[#1E293B]">
-          100% Genuine Studio Creations
+          Authentic Studio Creations
         </h3>
         <p className="text-xs text-slate-500 max-w-xl mx-auto leading-relaxed">
-          ArtisansKart does not list factory-stamped goods. Every collection represents verified independent craftspeople with eco-friendly protective packaging and verified parcel transit.
+          ArtisansKart showcases verified independent craftspeople with protective transit packaging and trackable pan-India delivery.
         </p>
       </section>
 

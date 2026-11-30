@@ -42,8 +42,13 @@ export const OrderConfirmationPage: React.FC = () => {
     setErrorMsg('');
 
     try {
-      // 1. Try central server endpoint
-      const serverRes = await fetch(`/api/orders/${encodeURIComponent(cleanRef)}`);
+      // 1. Try central server endpoint (attach token when signed in)
+      const sessionRes = await supabase.auth.getSession().catch(() => null);
+      const token = sessionRes?.data?.session?.access_token;
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
+      const serverRes = await fetch(`/api/orders/${encodeURIComponent(cleanRef)}`, { headers });
       if (serverRes.ok) {
         const serverData = await serverRes.json();
         if (serverData.order) {
@@ -158,6 +163,7 @@ export const OrderConfirmationPage: React.FC = () => {
         title={`Order Confirmation #${order.orderNumber} | ArtisansKart`}
         description={`Thank you for your order! Your purchase of ${order.product} has been placed and routed to independent artisans.`}
         canonicalPath={`/order-confirmation/${order.orderNumber}`}
+        noIndex
       />
 
       {/* Success Banner */}

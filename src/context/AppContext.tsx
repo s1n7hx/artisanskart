@@ -37,6 +37,8 @@ import {
   authorizeNewEmail,
   deauthorizeEmail,
   deleteUserAccountApi,
+  fetchMarketplaceStats,
+  MarketplaceStats,
 } from '../services/supabase';
 
 interface AppContextType {
@@ -46,6 +48,12 @@ interface AppContextType {
   updateMakerEarningPercent: (percent: number) => Promise<void>;
   cart: CartItem[];
   cartCount: number;
+  wishlist: number[];
+  wishlistCount: number;
+  toggleWishlist: (id: number) => void;
+  isWishlisted: (id: number) => boolean;
+  marketplaceStats: MarketplaceStats | null;
+  refreshMarketplaceStats: () => Promise<void>;
   activeCategory: string;
   setActiveCategory: (cat: string) => void;
   searchTerm: string;
@@ -875,6 +883,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       localStorage.setItem('artisanskart_cart_v1', JSON.stringify(cart));
     } catch (e) {}
   }, [cart]);
+
+  const [wishlist, setWishlist] = useState<number[]>(() => {
+    try {
+      const saved = localStorage.getItem('artisanskart_wishlist_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((id) => typeof id === 'number');
+        }
+      }
+    } catch {}
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('artisanskart_wishlist_v1', JSON.stringify(wishlist));
+    } catch {}
+  }, [wishlist]);
+
+  const [marketplaceStats, setMarketplaceStats] = useState<MarketplaceStats | null>(null);
+
+  const refreshMarketplaceStats = async () => {
+    const stats = await fetchMarketplaceStats();
+    if (stats) setMarketplaceStats(stats);
+  };
+
+  useEffect(() => {
+    refreshMarketplaceStats();
+  }, []);
+
   const [activeCategory, setActiveCategory] = useState<string>('All');
   const [searchTerm, setSearchTerm] = useState<string>('');
 
@@ -1014,6 +1053,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const resetProductsToDefault = () => {
+    fetchSupabaseProducts()
+      .then((dbProducts) => {
+        if (dbProducts && dbProducts.length > 0) {
+          setProducts(dbProducts);
+        } else {
+          setProducts(PRODUCTS);
+        }
+        showToast('Catalog synced to default state', 'rotate-ccw');
+      })
+      .catch(() => {
+        setProducts(PRODUCTS);
+      });
+  };
+
 
   const openEditorForProduct = (id: number) => {
     setSelectedProductIdForEdit(id);
@@ -1062,6 +1116,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const removeFromCart = (id: number) => {
     setCart((prev) => prev.filter((item) => item.id !== id));
   };
+
+  const toggleWishlist = (id: number) => {
+    const prod = products.find((p) => p.id === id);
+    setWishlist((prev) => {
+      const exists = prev.includes(id);
+      const next = exists ? prev.filter((item) => item !== id) : [id, ...prev];
+      showToast(
+        exists
+          ? `Removed ${prod?.title || 'craft'} from saved crafts`
+          : `Saved ${prod?.title || 'craft'} to wishlist`,
+        'heart'
+      );
+      return next;
+    });
+  };
+
+  const isWishlisted = (id: number) => wishlist.includes(id);
 
   const acceptOrder = async (id: number) => {
     const target = orders.find((o) => o.id === id);
@@ -1131,6 +1202,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateMakerEarningPercent,
         cart,
         cartCount,
+        wishlist,
+        wishlistCount: wishlist.length,
+        toggleWishlist,
+        isWishlisted,
+        marketplaceStats,
+        refreshMarketplaceStats,
         activeCategory,
         setActiveCategory,
         searchTerm,
@@ -1194,6 +1271,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateProduct,
         addNewProduct,
         deleteProduct,
+        resetProductsToDefault,
       }}
     >
       {children}

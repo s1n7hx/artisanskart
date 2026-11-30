@@ -7,76 +7,74 @@ import { SEO } from '../components/SEO';
 
 export const HowItWorksPage: React.FC = () => {
   const navigate = useNavigate();
-  const { currentUser, makerEarningPercent } = useApp();
+  const { currentUser } = useApp();
 
   const faqs = [
     {
       q: 'How long does made-on-demand production take?',
-      a: 'Since every item is hand-built by an independent artisan, production typically takes 2 to 4 working days before dispatch. You will receive live photo updates as your craft moves through production.',
+      a: 'Because pieces are handcrafted individually by independent artisans, studio preparation typically takes 2 to 4 working days before dispatch. You can track live crafting and courier milestones anytime using your Order Number.',
     },
     {
-      q: 'How do independent creators get paid?',
-      a: `Creators receive ${makerEarningPercent}% of the craft value credited directly to their verified bank or UPI ID every Friday once the parcel is handed over to our secure pickup lockers.`,
+      q: 'How are makers compensated on ArtisansKart?',
+      a: 'Under our transparent commercial policy, makers receive 90% of their agreed base price, subject to the finalized commercial agreement. Customer retail prices account for platform margin, ₹30 protective packaging, ₹49 shipping (free over ₹499), and gateway/promo costs.',
     },
     {
-      q: 'What if a delicate ceramic or clay item arrives broken?',
-      a: 'We use professional, shock-resistant protective packaging. In the rare event of damage during transit, we provide an immediate free remake or a 100% hassle-free refund.',
+      q: 'What happens if a ceramic or delicate craft arrives damaged?',
+      a: 'We pack parcels with protective cushioning, and if any item arrives broken or damaged in transit, report it within 48 hours with unboxing photos for a free studio remake or 100% refund.',
     },
     {
-      q: 'Can creators balance their schedule while selling on ArtisansKart?',
-      a: 'Yes! Makers set their own maximum monthly order quotas (e.g. 5–15 pieces) and can pause their storefront anytime with one tap in their maker portal.',
+      q: 'How does shipping and order tracking work?',
+      a: 'All orders ship via NimbusPost courier partners (Delhivery, BlueDart, India Post). Shipping is ₹49 on orders up to ₹499 and free on orders above ₹499.',
     },
   ];
 
   return (
-    <div className="space-y-20 py-8">
+    <div className="space-y-16 md:space-y-20 py-8">
       <SEO
         title="How It Works — Handcrafted From Studio to Doorstep | ArtisansKart"
-        description="Learn how ArtisansKart works. From individual Indian maker studios to careful packaging and pan-India delivery, explore our fair-trade handmade craft process."
+        description="Learn how ArtisansKart works. From individual Indian maker studios to protective packaging and pan-India courier delivery."
         canonicalPath="/how-it-works"
         breadcrumbs={[
           { name: 'Home', path: '/' },
           { name: 'How It Works', path: '/how-it-works' },
         ]}
       />
+
       {/* Page Header */}
-      <section className="max-w-4xl mx-auto px-4 md:px-8 text-center pt-8">
-        <span className="badge-sage text-xs px-3.5 py-1 rounded-full font-semibold uppercase tracking-wider">
+      <section className="max-w-4xl mx-auto px-4 md:px-8 text-center pt-6">
+        <span className="text-xs font-semibold uppercase tracking-widest text-[#5c6a58]">
           Transparent Process
         </span>
-        <h1 className="text-4xl md:text-6xl font-black text-[#1E293B] mt-4 tracking-tight">
+        <h1 className="font-display text-4xl md:text-6xl font-bold text-[#1E293B] mt-3 tracking-tight">
           How ArtisansKart Works
         </h1>
-        <p className="text-slate-500 text-base md:text-lg max-w-2xl mx-auto mt-4 leading-relaxed">
-          From the creator's studio workbench to your doorstep — here is the complete 5-step journey behind every handcrafted creation.
+        <p className="text-slate-600 text-base md:text-lg max-w-2xl mx-auto mt-4 leading-relaxed">
+          From the creator's workbench to your doorstep — the 5-step journey behind every handcrafted order.
         </p>
       </section>
 
       {/* The 5 Steps */}
       <section className="max-w-5xl mx-auto px-4 md:px-8">
-        <div className="bg-white rounded-[2.5rem] border border-[#e7e0d8] p-6 md:p-14 shadow-sm">
+        <div className="bg-white rounded-3xl border border-[#e7e0d8] p-6 md:p-14 shadow-xs">
           <div className="space-y-10">
             {HOW_IT_WORKS.map((item, idx) => (
               <div
                 key={item.n}
                 className="flex flex-col sm:flex-row items-start gap-6 pb-10 border-b border-[#f0eae1] last:border-b-0 last:pb-0"
               >
-                <div className="shrink-0 w-20 h-20 md:w-24 md:h-24 rounded-2xl bg-[#FAF9F6] border border-[#e7e0d8] flex items-center justify-center">
-                  <span
-                    className="font-black text-[#C85A32] select-none text-4xl md:text-5xl"
-                    style={{ lineHeight: 0.9 }}
-                  >
+                <div className="shrink-0 w-18 h-18 md:w-22 md:h-22 rounded-2xl bg-[#FAF9F6] border border-[#e7e0d8] flex items-center justify-center">
+                  <span className="font-display font-bold text-[#C85A32] select-none text-3xl md:text-4xl">
                     {item.n}
                   </span>
                 </div>
                 <div className="flex-1">
                   <div className="flex items-center gap-2 mb-1">
-                    <span className="text-xs uppercase font-bold tracking-widest text-[#8A9A86]">
+                    <span className="text-xs uppercase font-bold tracking-widest text-[#5c6a58]">
                       Stage {idx + 1}
                     </span>
                   </div>
                   <h2 className="text-xl md:text-2xl font-bold text-[#1E293B] mb-2">{item.t}</h2>
-                  <p className="text-slate-500 font-light leading-relaxed text-sm md:text-base max-w-2xl">
+                  <p className="text-slate-600 leading-relaxed text-sm md:text-base max-w-2xl">
                     {item.d}
                   </p>
                 </div>
@@ -89,27 +87,22 @@ export const HowItWorksPage: React.FC = () => {
       {/* Frequently Asked Questions */}
       <section className="max-w-4xl mx-auto px-4 md:px-8">
         <div className="text-center mb-10">
-          <span className="badge-sage text-xs px-3.5 py-1 rounded-full font-semibold uppercase tracking-wider">
+          <span className="text-xs font-semibold uppercase tracking-widest text-[#5c6a58]">
             Common Questions
           </span>
-          <h2 className="text-3xl font-black text-[#1E293B] mt-2">
+          <h2 className="font-display text-3xl font-bold text-[#1E293B] mt-2">
             Frequently Asked Questions
           </h2>
         </div>
 
         <div className="space-y-4">
           {faqs.map((faq, idx) => (
-            <div
-              key={idx}
-              className="bg-white rounded-2xl p-6 border border-[#e7e0d8] shadow-xs"
-            >
+            <div key={idx} className="bg-white rounded-2xl p-6 border border-[#e7e0d8] shadow-xs">
               <h3 className="text-base md:text-lg font-bold text-[#1E293B] flex items-start gap-3">
                 <HelpCircle className="w-5 h-5 text-[#C85A32] shrink-0 mt-0.5" />
                 <span>{faq.q}</span>
               </h3>
-              <p className="text-slate-500 text-sm mt-3 ml-8 leading-relaxed font-light">
-                {faq.a}
-              </p>
+              <p className="text-slate-600 text-sm mt-3 ml-8 leading-relaxed">{faq.a}</p>
             </div>
           ))}
         </div>
@@ -118,16 +111,16 @@ export const HowItWorksPage: React.FC = () => {
       {/* Action Banner */}
       <section className="max-w-5xl mx-auto px-4 md:px-8 text-center pb-8">
         <div className="bg-[#FAF9F6] border border-[#e7e0d8] rounded-3xl p-8 md:p-12">
-          <h2 className="text-2xl md:text-3xl font-black text-[#1E293B] mb-3">
-            Ready to Experience Handcrafted Goodness?
+          <h2 className="font-display text-2xl md:text-3xl font-bold text-[#1E293B] mb-3">
+            Ready to Explore Handmade Originals?
           </h2>
-          <p className="text-slate-500 text-sm max-w-lg mx-auto mb-6">
-            Explore authentic pieces made with love by independent artisans &amp; creators.
+          <p className="text-slate-600 text-sm max-w-lg mx-auto mb-6">
+            Shop curated crafts or apply to open your own independent maker storefront on ArtisansKart.
           </p>
           <div className="flex flex-wrap justify-center gap-3">
             <Link
               to="/marketplace"
-              className="btn-terracotta text-sm font-semibold px-6 py-3 rounded-full flex items-center gap-2"
+              className="btn-terracotta text-sm font-semibold px-6 py-3 rounded-xl flex items-center gap-2"
             >
               <span>Shop All Creations</span>
               <ArrowRight className="w-4 h-4" />
@@ -141,7 +134,7 @@ export const HowItWorksPage: React.FC = () => {
                   navigate('/become-a-maker');
                 }
               }}
-              className="bg-white border border-[#e7e0d8] text-[#1E293B] hover:border-[#1E293B] text-sm font-semibold px-6 py-3 rounded-full cursor-pointer transition"
+              className="bg-white border border-[#e7e0d8] text-[#1E293B] hover:border-[#1E293B] text-sm font-semibold px-6 py-3 rounded-xl cursor-pointer transition"
             >
               Apply as Maker / Creator
             </button>

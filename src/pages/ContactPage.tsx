@@ -481,7 +481,7 @@ export const ContactPage: React.FC = () => {
                   required
                   value={buyerName}
                   onChange={(e) => setBuyerName(e.target.value)}
-                  placeholder="e.g. Radhika Sharma"
+                  placeholder="e.g. Ananya Roy"
                   className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm focus:border-[#C85A32] focus:outline-hidden bg-white"
                 />
               </div>
@@ -495,7 +495,7 @@ export const ContactPage: React.FC = () => {
                   required
                   value={buyerEmail}
                   onChange={(e) => setBuyerEmail(e.target.value)}
-                  placeholder="e.g. radhika@example.com"
+                  placeholder="e.g. ananya@example.com"
                   className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm focus:border-[#C85A32] focus:outline-hidden bg-white"
                 />
               </div>

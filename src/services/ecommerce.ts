@@ -1014,9 +1014,14 @@ export async function updateOrderStatusWithLifecycle(params: {
   const { orderId, orderNumber, currentStatus, newStatus, actorRole, actorName, parcelWeightKg, parcelDimensions, rejectionReason, confirmedPrepDays, makerId, courierName, trackingAwb } = params;
 
   try {
+    const sessionRes = await supabase.auth.getSession().catch(() => null);
+    const token = sessionRes?.data?.session?.access_token;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
     const res = await fetch('/api/orders/update-status', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(params),
     });
 

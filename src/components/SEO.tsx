@@ -7,6 +7,7 @@ export interface SEOProps {
   canonicalPath?: string;
   ogImage?: string;
   ogType?: string;
+  noIndex?: boolean;
   schema?: Record<string, any> | Array<Record<string, any>>;
   breadcrumbs?: Array<{ name: string; path: string }>;
 }
@@ -19,25 +20,24 @@ export const SEO: React.FC<SEOProps> = ({
   canonicalPath,
   ogImage,
   ogType = 'website',
+  noIndex = false,
   schema,
   breadcrumbs,
 }) => {
   const location = useLocation();
 
   useEffect(() => {
-    // 1. Dynamic Page Title
     const baseTitle = 'ArtisansKart';
     const finalTitle = title
       ? title.includes(baseTitle)
         ? title
         : `${title} | ${baseTitle}`
-      : 'ArtisansKart – Discover Unique Handmade Products Online in India';
+      : "ArtisansKart – India's Marketplace for Independent Handmade Creators";
     document.title = finalTitle;
 
-    // 2. Dynamic Meta Description
     const finalDesc =
       description ||
-      'Discover unique handmade crafts, gifts, accessories and home decor at ArtisansKart. Explore creative products made by independent makers and artisans.';
+      'Shop authentic handmade crafts, pottery, crochet, paintings, jewelry, and artisan gifts made directly by independent Indian makers at ArtisansKart.';
 
     let metaDesc = document.querySelector('meta[name="description"]');
     if (!metaDesc) {
@@ -47,19 +47,6 @@ export const SEO: React.FC<SEOProps> = ({
     }
     metaDesc.setAttribute('content', finalDesc);
 
-    // 3. Dynamic Canonical Link
-    const cleanPath = canonicalPath || location.pathname;
-    const finalCanonicalUrl = `${PRODUCTION_ORIGIN}${cleanPath === '/' ? '/' : cleanPath.replace(/\/$/, '')}`;
-
-    let canonicalLink = document.querySelector('link[rel="canonical"]');
-    if (!canonicalLink) {
-      canonicalLink = document.createElement('link');
-      canonicalLink.setAttribute('rel', 'canonical');
-      document.head.appendChild(canonicalLink);
-    }
-    canonicalLink.setAttribute('href', finalCanonicalUrl);
-
-    // 4. Open Graph & Twitter Tags
     const setMetaTag = (property: string, content: string, isName = false) => {
       const selector = isName ? `meta[name="${property}"]` : `meta[property="${property}"]`;
       let el = document.querySelector(selector);
@@ -70,6 +57,19 @@ export const SEO: React.FC<SEOProps> = ({
       }
       el.setAttribute('content', content);
     };
+
+    setMetaTag('robots', noIndex ? 'noindex, nofollow' : 'index, follow', true);
+
+    const cleanPath = canonicalPath || location.pathname;
+    const finalCanonicalUrl = `${PRODUCTION_ORIGIN}${cleanPath === '/' ? '/' : cleanPath.replace(/\/$/, '')}`;
+
+    let canonicalLink = document.querySelector('link[rel="canonical"]');
+    if (!canonicalLink) {
+      canonicalLink = document.createElement('link');
+      canonicalLink.setAttribute('rel', 'canonical');
+      document.head.appendChild(canonicalLink);
+    }
+    canonicalLink.setAttribute('href', finalCanonicalUrl);
 
     setMetaTag('og:title', finalTitle);
     setMetaTag('og:description', finalDesc);
@@ -84,10 +84,7 @@ export const SEO: React.FC<SEOProps> = ({
     setMetaTag('twitter:url', finalCanonicalUrl, true);
     setMetaTag('twitter:image', finalImage, true);
 
-    // 5. Schema.org JSON-LD Structured Data
     const graphItems: any[] = [];
-
-    // Optional BreadcrumbList Schema
     if (breadcrumbs && breadcrumbs.length > 0) {
       graphItems.push({
         '@type': 'BreadcrumbList',
@@ -100,7 +97,6 @@ export const SEO: React.FC<SEOProps> = ({
       });
     }
 
-    // Custom Schema (e.g. Product)
     if (schema) {
       if (Array.isArray(schema)) {
         graphItems.push(...schema);
@@ -130,11 +126,10 @@ export const SEO: React.FC<SEOProps> = ({
     }
 
     return () => {
-      // Clean up dynamic page schema on unmount
       const existing = document.getElementById(scriptId);
       if (existing) existing.remove();
     };
-  }, [title, description, canonicalPath, ogImage, ogType, schema, breadcrumbs, location.pathname]);
+  }, [title, description, canonicalPath, ogImage, ogType, noIndex, schema, breadcrumbs, location.pathname]);
 
   return null;
 };

@@ -34,15 +34,43 @@ import {
   HelpCircle,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { Product, getProductSlug, ProductVariant, PincodeIntelligence, PostalLookupResult, CourierServiceabilityResult } from '../types';
+import {
+  Product,
+  getProductSlug,
+  ProductVariant,
+  PostalLookupResult,
+  CourierServiceabilityResult,
+  slugify,
+} from '../types';
 import { findProductBySlugOrId, lookupPostalPincode, checkCourierAvailability } from '../services/ecommerce';
+import {
+  fetchProductReviewsApi,
+  submitProductReviewApi,
+  PersistedProductReview,
+} from '../services/supabase';
 import { MultiImageUploader } from '../components/MultiImageUploader';
 import { SEO } from '../components/SEO';
+
+const FALLBACK_CRAFT_SVG =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 800 800"><rect width="800" height="800" fill="#FAF9F6"/><circle cx="400" cy="360" r="96" fill="#E7E0D8"/><text x="400" y="520" text-anchor="middle" font-family="sans-serif" font-size="24" fill="#64748B">Handcrafted Creation</text></svg>`
+  );
 
 export const ProductDetailPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
-  const { products, addToCart, showToast, makerEarningPercent, currentUser, userRole, updateProduct } = useApp();
+  const {
+    products,
+    addToCart,
+    showToast,
+    makerEarningPercent,
+    currentUser,
+    userRole,
+    updateProduct,
+    toggleWishlist,
+    isWishlisted: checkIsWishlisted,
+  } = useApp();
 
   // Find target product
   const product = useMemo(() => {
@@ -60,9 +88,18 @@ export const ProductDetailPage: React.FC = () => {
   // Variant & purchase state
   const [selectedVariantId, setSelectedVariantId] = useState<string>('');
   const [quantity, setQuantity] = useState(1);
-  const [isWishlisted, setIsWishlisted] = useState(false);
   const [isCostBreakdownOpen, setIsCostBreakdownOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'desc' | 'maker' | 'shipping' | 'reviews'>('desc');
+
+  // Real persisted reviews state
+  const [persistedReviews, setPersistedReviews] = useState<PersistedProductReview[]>([]);
+  const [isLoadingReviews, setIsLoadingReviews] = useState(false);
+  const [reviewAuthorName, setReviewAuthorName] = useState(currentUser?.name || '');
+  const [reviewAuthorCity, setReviewAuthorCity] = useState('');
+  const [reviewOrderNumber, setReviewOrderNumber] = useState('');
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
 
   // PIN code / Postal & Courier serviceability state
   const [pincodeInput, setPincodeInput] = useState(() => {
@@ -103,7 +140,7 @@ export const ProductDetailPage: React.FC = () => {
       }
     }
     if (list.length === 0) {
-      list.push('https://images.unsplash.com/photo-1603555501671-8f96b3fce8e4?auto=format&fit=crop&w=1200&q=80');
+      list.push(FALLBACK_CRAFT_SVG);
     }
     return list;
   }, [product]);
@@ -159,17 +196,31 @@ export const ProductDetailPage: React.FC = () => {
     }
   }, [product?.id]);
 
-  // Check wishlist state
+  // Fetch real persisted reviews for this product
   useEffect(() => {
     if (!product) return;
-    try {
-      const saved = localStorage.getItem('artisanskart_wishlist_v1');
-      if (saved) {
-        const list: number[] = JSON.parse(saved);
-        setIsWishlisted(list.includes(product.id));
-      }
-    } catch {}
-  }, [product?.id]);
+    let active = true;
+    setIsLoadingReviews(true);
+    fetchProductReviewsApi({ productId: product.id, productUuid: product.uuid })
+      .then((res) => {
+        if (active) setPersistedReviews(res.reviews || []);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setIsLoadingReviews(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [product?.id, product?.uuid]);
+
+  useEffect(() => {
+    if (currentUser?.name && !reviewAuthorName) {
+      setReviewAuthorName(currentUser.name);
+    }
+  }, [currentUser?.name]);
+
+  const isWishlisted = product ? checkIsWishlisted(product.id) : false;
 
   // Keyboard navigation for gallery & lightbox
   useEffect(() => {
@@ -221,20 +272,34 @@ export const ProductDetailPage: React.FC = () => {
 
   const handleToggleWishlist = () => {
     if (!product) return;
-    try {
-      const saved = localStorage.getItem('artisanskart_wishlist_v1');
-      let list: number[] = saved ? JSON.parse(saved) : [];
-      if (list.includes(product.id)) {
-        list = list.filter((id) => id !== product.id);
-        setIsWishlisted(false);
-        showToast(`Removed "${product.title}" from your wishlist.`, 'heart');
-      } else {
-        list.push(product.id);
-        setIsWishlisted(true);
-        showToast(`Saved "${product.title}" to your craft wishlist!`, 'sparkles');
-      }
-      localStorage.setItem('artisanskart_wishlist_v1', JSON.stringify(list));
-    } catch {}
+    toggleWishlist(product.id);
+  };
+
+  const handleSubmitReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!product) return;
+    setIsSubmittingReview(true);
+    const result = await submitProductReviewApi({
+      productId: product.id,
+      productUuid: product.uuid,
+      productTitle: product.title,
+      makerSlug: slugify(product.maker || 'independent-artisan'),
+      authorName: reviewAuthorName.trim(),
+      authorCity: reviewAuthorCity.trim(),
+      rating: reviewRating,
+      comment: reviewComment.trim(),
+      orderNumber: reviewOrderNumber.trim() || undefined,
+    });
+    setIsSubmittingReview(false);
+
+    if (result.success && result.review) {
+      setPersistedReviews((prev) => [result.review!, ...prev]);
+      setReviewComment('');
+      setReviewOrderNumber('');
+      showToast('Thank you! Your review is now live.', 'sparkles');
+    } else {
+      showToast(result.error || 'Could not save review.', 'alert-circle');
+    }
   };
 
   // Check PIN code via authentic India Post directory + NimbusPost
@@ -429,20 +494,25 @@ export const ProductDetailPage: React.FC = () => {
       ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
       : null;
 
+  const liveReviewCount = persistedReviews.length > 0 ? persistedReviews.length : Number(product.reviews || 0);
+  const liveAverageRating =
+    persistedReviews.length > 0
+      ? Math.round((persistedReviews.reduce((acc, r) => acc + r.rating, 0) / persistedReviews.length) * 10) / 10
+      : Number(product.rating || 0);
+
   // Cost split calculations
   const makerShare = Math.round(activePrice * (makerEarningPercent / 100));
-  const platformFee = Math.round(activePrice * 0.2);
-  const packagingFee = Math.max(0, activePrice - makerShare - platformFee);
+  const platformLogisticsShare = Math.max(0, activePrice - makerShare);
 
   // Related products
   const relatedProducts = products
     .filter((p) => p.id !== product.id && p.category === product.category)
     .slice(0, 4);
 
-  // Schema.org Product structured data
+  // Schema.org Product structured data (only include ratings if real reviews exist)
   const productSchema = useMemo(() => {
     if (!product) return null;
-    return {
+    const base: Record<string, any> = {
       '@type': 'Product',
       name: product.title,
       description:
@@ -467,7 +537,16 @@ export const ProductDetailPage: React.FC = () => {
         },
       },
     };
-  }, [product, galleryImages, activePrice, inStock]);
+
+    if (liveReviewCount > 0 && liveAverageRating > 0) {
+      base.aggregateRating = {
+        '@type': 'AggregateRating',
+        ratingValue: liveAverageRating,
+        reviewCount: liveReviewCount,
+      };
+    }
+    return base;
+  }, [product, galleryImages, activePrice, inStock, liveReviewCount, liveAverageRating]);
 
   const breadcrumbItems = useMemo(() => {
     if (!product) return [];
@@ -714,28 +793,41 @@ export const ProductDetailPage: React.FC = () => {
 
           {/* Star Rating with Review Count Link */}
           <div className="flex items-center gap-2 text-xs">
-            <div className="flex items-center gap-0.5 text-amber-500">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <Star
-                  key={i}
-                  className={`w-4 h-4 ${
-                    i < Math.floor(product.rating)
-                      ? 'fill-amber-400 text-amber-400'
-                      : i < product.rating
-                      ? 'fill-amber-400/50 text-amber-400'
-                      : 'text-slate-300'
-                  }`}
-                />
-              ))}
-            </div>
-            <span className="font-bold text-slate-800">{product.rating}</span>
-            <span aria-hidden="true" className="text-slate-300">·</span>
-            <button
-              onClick={scrollToReviews}
-              className="text-[#C85A32] hover:underline font-semibold cursor-pointer"
-            >
-              {product.reviews} verified artisan reviews
-            </button>
+            {liveReviewCount > 0 && liveAverageRating > 0 ? (
+              <>
+                <div className="flex items-center gap-0.5 text-amber-500">
+                  {Array.from({ length: 5 }).map((_, i) => (
+                    <Star
+                      key={i}
+                      className={`w-4 h-4 ${
+                        i < Math.floor(liveAverageRating)
+                          ? 'fill-amber-400 text-amber-400'
+                          : i < liveAverageRating
+                          ? 'fill-amber-400/50 text-amber-400'
+                          : 'text-slate-300'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <span className="font-bold text-slate-800 tabular-nums">{liveAverageRating}</span>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <button
+                  type="button"
+                  onClick={scrollToReviews}
+                  className="text-[#C85A32] hover:underline font-semibold cursor-pointer"
+                >
+                  {liveReviewCount} customer {liveReviewCount === 1 ? 'review' : 'reviews'}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={scrollToReviews}
+                className="text-slate-500 hover:text-[#C85A32] font-medium cursor-pointer"
+              >
+                No reviews yet • Be the first to review
+              </button>
+            )}
           </div>
 
           {/* Price Section */}
@@ -899,20 +991,25 @@ export const ProductDetailPage: React.FC = () => {
                   .toUpperCase()}
               </div>
               <div className="min-w-0">
-                <p className="text-sm font-bold text-slate-800 truncate">{product.maker}</p>
+                <Link
+                  to={`/makers/${slugify(product.maker || 'independent-artisan')}`}
+                  className="text-sm font-bold text-slate-800 hover:text-[#C85A32] transition truncate block"
+                >
+                  {product.maker}
+                </Link>
                 <p className="text-xs text-slate-500 truncate flex items-center gap-1">
                   <Building2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>{product.cls}, {product.school}</span>
+                  <span>{product.school || 'Independent Craft Studio'}</span>
                 </p>
               </div>
             </div>
 
-            <button
-              onClick={() => setActiveTab('maker')}
-              className="text-xs font-bold text-[#C85A32] hover:text-[#a04321] hover:underline shrink-0 cursor-pointer"
+            <Link
+              to={`/makers/${slugify(product.maker || 'independent-artisan')}`}
+              className="text-xs font-bold text-[#C85A32] hover:text-[#a04321] hover:underline shrink-0"
             >
-              Maker Details →
-            </button>
+              Visit Studio →
+            </Link>
           </div>
 
           {/* Short Description */}
@@ -1013,12 +1110,13 @@ export const ProductDetailPage: React.FC = () => {
           {/* Collapsible Transparent Cost Split */}
           <div className="border border-[#e7e0d8] rounded-2xl overflow-hidden bg-white">
             <button
+              type="button"
               onClick={() => setIsCostBreakdownOpen(!isCostBreakdownOpen)}
               className="w-full px-4 py-3 flex items-center justify-between text-xs font-bold text-slate-800 hover:bg-slate-50 transition cursor-pointer"
             >
               <span className="flex items-center gap-2">
                 <Layers className="w-3.5 h-3.5 text-[#C85A32]" />
-                See where your money goes (Transparent Split)
+                See Pricing &amp; Creator Compensation
               </span>
               {isCostBreakdownOpen ? (
                 <ChevronUp className="w-4 h-4 text-slate-400" />
@@ -1028,44 +1126,36 @@ export const ProductDetailPage: React.FC = () => {
             </button>
 
             {isCostBreakdownOpen && (
-              <div className="p-4 pt-1 space-y-3 bg-[#FAF9F6] border-t border-[#e7e0d8]">
-                {/* Stacked Percentage Bar */}
-                <div className="h-3 rounded-full overflow-hidden flex bg-slate-200">
+              <div className="p-4 pt-2 space-y-3 bg-[#FAF9F6] border-t border-[#e7e0d8]">
+                <div className="h-2.5 rounded-full overflow-hidden flex bg-slate-200">
                   <div
                     style={{ width: `${makerEarningPercent}%` }}
                     className="bg-[#C85A32] transition-all"
-                    title={`Independent Maker (${makerEarningPercent}%)`}
+                    title={`Active Maker Allocation (${makerEarningPercent}%)`}
                   />
                   <div
-                    style={{ width: '20%' }}
+                    style={{ width: `${Math.max(0, 100 - makerEarningPercent)}%` }}
                     className="bg-[#1E293B] transition-all"
-                    title="Platform Support (20%)"
-                  />
-                  <div
-                    style={{ width: `${Math.max(0, 100 - makerEarningPercent - 20)}%` }}
-                    className="bg-[#8A9A86] transition-all"
-                    title="Packaging & Logistics"
+                    title="Platform Curation, Packaging & Operations"
                   />
                 </div>
 
-                {/* Legend */}
-                <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                  <div className="p-2 rounded-xl bg-white border border-[#e7e0d8]">
-                    <div className="text-[10px] text-slate-400 uppercase font-bold">Independent Maker</div>
-                    <div className="font-black text-[#C85A32] text-sm">{formatINR(makerShare)}</div>
-                    <div className="text-[10px] text-slate-500 font-semibold">{makerEarningPercent}%</div>
+                <div className="grid grid-cols-2 gap-2.5 text-center text-xs">
+                  <div className="p-2.5 rounded-xl bg-white border border-[#e7e0d8]">
+                    <div className="text-[10px] text-slate-400 uppercase font-bold">Maker Payout Allocation</div>
+                    <div className="font-black text-[#C85A32] text-sm tabular-nums">{formatINR(makerShare)}</div>
+                    <div className="text-[10px] text-slate-500 font-semibold">{makerEarningPercent}% of craft price</div>
                   </div>
-                  <div className="p-2 rounded-xl bg-white border border-[#e7e0d8]">
-                    <div className="text-[10px] text-slate-400 uppercase font-bold">Platform Ops</div>
-                    <div className="font-black text-[#1E293B] text-sm">{formatINR(platformFee)}</div>
-                    <div className="text-[10px] text-slate-500 font-semibold">20%</div>
-                  </div>
-                  <div className="p-2 rounded-xl bg-white border border-[#e7e0d8]">
-                    <div className="text-[10px] text-slate-400 uppercase font-bold">Packaging</div>
-                    <div className="font-black text-[#5c6a58] text-sm">{formatINR(packagingFee)}</div>
-                    <div className="text-[10px] text-slate-500 font-semibold">{100 - makerEarningPercent - 20}%</div>
+                  <div className="p-2.5 rounded-xl bg-white border border-[#e7e0d8]">
+                    <div className="text-[10px] text-slate-400 uppercase font-bold">Platform &amp; Fulfillment</div>
+                    <div className="font-black text-[#1E293B] text-sm tabular-nums">{formatINR(platformLogisticsShare)}</div>
+                    <div className="text-[10px] text-slate-500 font-semibold">{100 - makerEarningPercent}% ops &amp; gateway</div>
                   </div>
                 </div>
+
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Under ArtisansKart's commercial framework, makers receive 90% of their agreed base price, subject to the finalized commercial agreement. Checkout totals add ₹30 protective packaging and ₹49 shipping (waived on orders over ₹499).
+                </p>
               </div>
             )}
           </div>
@@ -1082,7 +1172,7 @@ export const ProductDetailPage: React.FC = () => {
             { id: 'desc', label: 'Description & Craft Story' },
             { id: 'maker', label: 'Maker Details & Studio' },
             { id: 'shipping', label: 'Shipping & Delivery' },
-            { id: 'reviews', label: `Customer Reviews (${product.reviews})` },
+            { id: 'reviews', label: `Customer Reviews (${liveReviewCount})` },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -1120,15 +1210,23 @@ export const ProductDetailPage: React.FC = () => {
             <div className="space-y-4">
               <h3 className="text-lg font-bold text-slate-900">Artisan Profile</h3>
               <div className="p-6 rounded-3xl bg-white border border-[#e7e0d8] shadow-xs flex flex-col sm:flex-row items-start sm:items-center gap-5">
-                <div className="w-16 h-16 rounded-full bg-[#C85A32]/10 border border-[#C85A32]/30 flex items-center justify-center font-black text-xl text-[#C85A32]">
+                <div className="w-16 h-16 rounded-full bg-[#C85A32]/10 border border-[#C85A32]/30 flex items-center justify-center font-black text-xl text-[#C85A32] shrink-0">
                   {product.maker[0]}
                 </div>
-                <div className="space-y-1 flex-1">
+                <div className="space-y-1.5 flex-1">
                   <h4 className="text-base font-black text-[#1E293B]">{product.maker}</h4>
-                  <p className="text-xs text-slate-500">{product.cls} • {product.school}</p>
+                  <p className="text-xs text-slate-500">{product.school || 'Independent Craft Studio'}</p>
                   <p className="text-xs text-slate-600 pt-1">
-                    Independent creator verified on ArtisansKart. {makerEarningPercent}% of each purchase goes directly toward funding the creator's raw craft materials, and creative tools.
+                    Verified independent creator on ArtisansKart. Under our commercial agreement framework, makers receive 90% of their agreed base price, supporting sustainable handmade craft production.
                   </p>
+                  <div className="pt-2">
+                    <Link
+                      to={`/makers/${slugify(product.maker || 'independent-artisan')}`}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-[#C85A32] hover:underline"
+                    >
+                      Explore all crafts by {product.maker} →
+                    </Link>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1139,20 +1237,24 @@ export const ProductDetailPage: React.FC = () => {
               <h3 className="text-lg font-bold text-slate-900">Shipping &amp; Delivery Details</h3>
               <div className="grid sm:grid-cols-2 gap-4">
                 <div className="p-4 rounded-2xl bg-[#FAF9F6] border border-[#e7e0d8] space-y-1">
-                  <h4 className="font-bold text-slate-800 flex items-center gap-1.5 text-xs uppercase text-[#C85A32]">
+                  <h4 className="font-bold flex items-center gap-1.5 text-xs uppercase text-[#C85A32]">
                     <Truck className="w-4 h-4" /> Pan-India Courier Delivery
                   </h4>
                   <p className="text-xs text-slate-600">
-                    Dispatched via verified courier partners (Delhivery, BlueDart, India Post) through NimbusPost logistics network. Free shipping on orders over ₹499.
+                    Prepared in 2–4 working days and dispatched via Delhivery, BlueDart, or India Post through NimbusPost. Shipping is ₹49 under ₹499 and FREE above ₹499.
                   </p>
                 </div>
 
                 <div className="p-4 rounded-2xl bg-[#FAF9F6] border border-[#e7e0d8] space-y-1">
-                  <h4 className="font-bold text-slate-800 flex items-center gap-1.5 text-xs uppercase text-emerald-700">
+                  <h4 className="font-bold flex items-center gap-1.5 text-xs uppercase text-emerald-700">
                     <PackageCheck className="w-4 h-4 text-emerald-600" /> Safe Transit Packaging
                   </h4>
                   <p className="text-xs text-slate-600">
-                    Each handcrafted piece is carefully wrapped and packed with shock-resistant material to reach you safely.
+                    Wrapped with shock-resistant cushioning (₹30 packaging per physical order) and protected by free studio remake or refund against verified transit damage.{' '}
+                    <Link to="/shipping-policy" className="text-[#C85A32] font-semibold hover:underline">
+                      Read full shipping policy
+                    </Link>
+                    .
                   </p>
                 </div>
               </div>
@@ -1161,38 +1263,136 @@ export const ProductDetailPage: React.FC = () => {
 
           {activeTab === 'reviews' && (
             <div className="space-y-6">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-lg font-bold text-slate-900">Verified Customer Reviews</h3>
-                  <p className="text-xs text-slate-500">Genuine feedback from patrons who purchased this craft.</p>
-                </div>
-                <span className="text-2xl font-black text-[#1E293B] flex items-center gap-1">
-                  <Star className="w-5 h-5 fill-amber-400 text-amber-400" />
-                  {product.rating} / 5.0
-                </span>
-              </div>
-
-              <div className="space-y-3">
-                <div className="p-4 rounded-2xl bg-white border border-[#e7e0d8] space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-slate-800">Radhika S. • Verified Buyer</span>
-                    <span className="text-amber-500 font-bold">★★★★★</span>
-                  </div>
-                  <p className="text-xs text-slate-600">
-                    "The hand-carved terracotta finish is breathtaking! Packed safely in recyclable bubble wrap. It brought so much warmth to our home."
+                  <h3 className="text-lg font-bold text-slate-900">Customer Reviews</h3>
+                  <p className="text-xs text-slate-500">
+                    Authentic reviews submitted by patrons who ordered this piece.
                   </p>
                 </div>
-
-                <div className="p-4 rounded-2xl bg-white border border-[#e7e0d8] space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-slate-800">Amitabh V. • Bengaluru</span>
-                    <span className="text-amber-500 font-bold">★★★★★</span>
-                  </div>
-                  <p className="text-xs text-slate-600">
-                    "Arrived right on time via Delhivery. Knowing the proceeds support an artisan directly makes it even more meaningful."
-                  </p>
-                </div>
+                {liveReviewCount > 0 && liveAverageRating > 0 && (
+                  <span className="text-2xl font-black text-[#1E293B] flex items-center gap-1 tabular-nums">
+                    <Star className="w-5 h-5 fill-amber-400 text-amber-400" />
+                    {liveAverageRating} / 5.0
+                  </span>
+                )}
               </div>
+
+              {isLoadingReviews ? (
+                <div className="p-6 rounded-2xl bg-[#FAF9F6] border border-[#e7e0d8] text-xs text-slate-500">
+                  Loading patron reviews...
+                </div>
+              ) : persistedReviews.length === 0 ? (
+                <div className="p-6 rounded-2xl bg-[#FAF9F6] border border-[#e7e0d8] text-xs text-slate-600">
+                  No written customer reviews yet for this piece. Purchased this craft? Share your honest experience below.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {persistedReviews.map((rev) => (
+                    <div key={rev.id} className="p-4 rounded-2xl bg-white border border-[#e7e0d8] space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-slate-800">
+                          {rev.authorName}
+                          {rev.authorCity ? ` • ${rev.authorCity}` : ''}
+                          {rev.verifiedPurchase ? ' • Verified Buyer' : ''}
+                        </span>
+                        <span className="text-amber-500 font-bold">
+                          {'★'.repeat(Math.round(rev.rating))}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 leading-relaxed">{rev.comment}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Submit Genuine Review Form */}
+              <form
+                onSubmit={handleSubmitReview}
+                className="p-5 sm:p-6 rounded-2xl bg-[#FAF9F6] border border-[#e7e0d8] space-y-4"
+              >
+                <h4 className="text-sm font-bold text-[#1E293B]">Write a Customer Review</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Your Name *</label>
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={60}
+                      value={reviewAuthorName}
+                      onChange={(e) => setReviewAuthorName(e.target.value)}
+                      placeholder="Full name"
+                      className="w-full px-3 py-2 rounded-xl border border-[#e7e0d8] bg-white focus:outline-none focus:border-[#C85A32]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">City (Optional)</label>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={reviewAuthorCity}
+                      onChange={(e) => setReviewAuthorCity(e.target.value)}
+                      placeholder="e.g. Pune"
+                      className="w-full px-3 py-2 rounded-xl border border-[#e7e0d8] bg-white focus:outline-none focus:border-[#C85A32]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Order Number (Optional)</label>
+                    <input
+                      type="text"
+                      maxLength={32}
+                      value={reviewOrderNumber}
+                      onChange={(e) => setReviewOrderNumber(e.target.value)}
+                      placeholder="e.g. AK-2026-..."
+                      className="w-full px-3 py-2 rounded-xl border border-[#e7e0d8] bg-white focus:outline-none focus:border-[#C85A32]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="font-semibold text-slate-700">Rating:</span>
+                  {[1, 2, 3, 4, 5].map((starVal) => (
+                    <button
+                      key={starVal}
+                      type="button"
+                      onClick={() => setReviewRating(starVal)}
+                      aria-label={`Rate ${starVal} stars`}
+                      className="p-1 cursor-pointer"
+                    >
+                      <Star
+                        className={`w-5 h-5 ${
+                          starVal <= reviewRating
+                            ? 'fill-amber-400 text-amber-400'
+                            : 'text-slate-300'
+                        }`}
+                      />
+                    </button>
+                  ))}
+                </div>
+
+                <div className="text-xs">
+                  <label className="block font-semibold text-slate-700 mb-1">Your Review *</label>
+                  <textarea
+                    required
+                    rows={3}
+                    minLength={8}
+                    maxLength={1000}
+                    value={reviewComment}
+                    onChange={(e) => setReviewComment(e.target.value)}
+                    placeholder="Share craft quality, packaging, and finish details..."
+                    className="w-full px-3 py-2 rounded-xl border border-[#e7e0d8] bg-white focus:outline-none focus:border-[#C85A32]"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmittingReview}
+                  className="px-5 py-2.5 rounded-xl bg-[#1E293B] hover:bg-[#C85A32] text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                >
+                  {isSubmittingReview ? 'Submitting...' : 'Submit Review'}
+                </button>
+              </form>
             </div>
           )}
         </div>

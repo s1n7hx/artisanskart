@@ -407,7 +407,7 @@ h1, h2, h3, h4, h5, h6 {
             <div>
                 <h4 style="font-size:14px; font-weight:800; color:#ffffff; text-transform:uppercase; letter-spacing:0.06em; margin-bottom:18px;">Creator Pledge</h4>
                 <p style="font-size:13px; color:#cbd5e1; line-height:1.7;">
-                    65% of all proceeds go directly into verified creator accounts. Every piece is 100% made to order with plastic-free, recyclable packaging.
+                    Makers receive 90% of their agreed base price, subject to finalized commercial terms. Every piece is made to order with protective, recyclable packaging.
                 </p>
             </div>
         </div>
@@ -495,8 +495,8 @@ function openCraftModal(id) {
     document.getElementById('modalImg').src = item.image;
     document.getElementById('modalCat').innerText = item.category;
     document.getElementById('modalTitle').innerText = item.title;
-    document.getElementById('modalMaker').innerText = '🎨 ' + (item.maker || 'Maker');
-    document.getElementById('modalSchool').innerText = (item.cls || 'Class 10') + ', ' + (item.school || 'Campus Studio');
+    document.getElementById('modalMaker').innerText = 'Artisan: ' + (item.maker || 'Independent Maker');
+    document.getElementById('modalSchool').innerText = (item.cls || 'Independent Artisan') + ', ' + (item.school || 'Artisan Studio');
     document.getElementById('modalDesc').innerText = item.description;
     document.getElementById('modalPrice').innerText = '₹' + item.price;
 
@@ -585,16 +585,16 @@ get_header();
                 <!-- Trust & Metric Counters -->
                 <div style="display:flex; gap:36px; flex-wrap:wrap; border-top:1px solid #E7E0D8; padding-top:28px;">
                     <div>
-                        <p style="font-size:32px; font-weight:900; color:#C85A32; margin:0;">65%</p>
-                        <p style="font-size:12px; color:#64748b; margin:0; font-weight:700;">Direct Maker Share</p>
+                        <p style="font-size:32px; font-weight:900; color:#C85A32; margin:0;">90%</p>
+                        <p style="font-size:12px; color:#64748b; margin:0; font-weight:700;">Of Agreed Base Price</p>
                     </div>
                     <div>
-                        <p style="font-size:32px; font-weight:900; color:#8A9A86; margin:0;">100%</p>
+                        <p style="font-size:32px; font-weight:900; color:#8A9A86; margin:0;">2–4 Days</p>
                         <p style="font-size:12px; color:#64748b; margin:0; font-weight:700;">Made to Order</p>
                     </div>
                     <div>
-                        <p style="font-size:32px; font-weight:900; color:#1E293B; margin:0;">100%</p>
-                        <p style="font-size:12px; color:#64748b; margin:0; font-weight:700;">Verified Creators</p>
+                        <p style="font-size:32px; font-weight:900; color:#1E293B; margin:0;">Pan-India</p>
+                        <p style="font-size:12px; color:#64748b; margin:0; font-weight:700;">Tracked Delivery</p>
                     </div>
                 </div>
             </div>
@@ -655,7 +655,7 @@ get_header();
                         <span style="font-size:13px; font-weight:900; color:#1E293B;">₹349</span>
                     </div>
                     <p style="font-size:12px; font-weight:800; margin:2px 0 0 0; color:#1E293B;">Terracotta Diya Set</p>
-                    <span style="font-size:10px; color:#64748b;">by Sakib Ansari (Class 10)</span>
+                    <span style="font-size:10px; color:#64748b;">by Ramesh Kumar (Clay Studio)</span>
                 </div>
                 <div class="marquee-card" onclick="location.href='<?php echo esc_url(home_url('/shop/')); ?>'">
                     <div style="width:100%; height:140px; border-radius:14px; overflow:hidden; margin-bottom:8px;">
@@ -663,10 +663,10 @@ get_header();
                     </div>
                     <div style="display:flex; justify-content:space-between; align-items:center;">
                         <span style="font-size:11px; font-weight:700; color:#C85A32;">Clay Crafts</span>
-                        <span style="font-size:13px; font-weight:900; color:#1E293B;">₹899</span>
+                        <span style="font-size:13px; font-weight:900; color:#1E293B;">₹499</span>
                     </div>
-                    <p style="font-size:12px; font-weight:800; margin:2px 0 0 0; color:#1E293B;">Ceramic Vase</p>
-                    <span style="font-size:10px; color:#64748b;">by Meera Nair (Class 12)</span>
+                    <p style="font-size:12px; font-weight:800; margin:2px 0 0 0; color:#1E293B;">Ceramic Coffee Mug</p>
+                    <span style="font-size:10px; color:#64748b;">by Meera Nair (Ceramics)</span>
                 </div>
                 <div class="marquee-card" onclick="location.href='<?php echo esc_url(home_url('/shop/')); ?>'">
                     <div style="width:100%; height:140px; border-radius:14px; overflow:hidden; margin-bottom:8px;">
@@ -674,10 +674,10 @@ get_header();
                     </div>
                     <div style="display:flex; justify-content:space-between; align-items:center;">
                         <span style="font-size:11px; font-weight:700; color:#C85A32;">Clay Crafts</span>
-                        <span style="font-size:13px; font-weight:900; color:#1E293B;">₹499</span>
+                        <span style="font-size:13px; font-weight:900; color:#1E293B;">₹449</span>
                     </div>
                     <p style="font-size:12px; font-weight:800; margin:2px 0 0 0; color:#1E293B;">Clay Owl Planter</p>
-                    <span style="font-size:10px; color:#64748b;">by Arjun Verma (Class 9)</span>
+                    <span style="font-size:10px; color:#64748b;">by Arjun Verma (Pottery)</span>
                 </div>
                 <div class="marquee-card" onclick="location.href='<?php echo esc_url(home_url('/shop/')); ?>'">
                     <div style="width:100%; height:140px; border-radius:14px; overflow:hidden; margin-bottom:8px;">
@@ -688,7 +688,7 @@ get_header();
                         <span style="font-size:13px; font-weight:900; color:#1E293B;">₹199</span>
                     </div>
                     <p style="font-size:12px; font-weight:800; margin:2px 0 0 0; color:#1E293B;">Floral Watercolor Card</p>
-                    <span style="font-size:10px; color:#64748b;">by Ananya Sharma (Class 11)</span>
+                    <span style="font-size:10px; color:#64748b;">by Ananya Iyer (Watercolor)</span>
                 </div>
             </div>
         </div>
@@ -703,7 +703,7 @@ get_header();
                     <h2 style="font-size:34px; font-weight:900; margin:0; color:#1E293B;">Featured Artisan Crafts</h2>
                 </div>
                 <a href="<?php echo esc_url(home_url('/shop/')); ?>" class="btn-terracotta">
-                    View Full Catalog (13+ Crafts) →
+                    View Full Catalog →
                 </a>
             </div>
 
@@ -713,7 +713,7 @@ get_header();
                         <div style="aspect-ratio:1; border-radius:18px; overflow:hidden; background:#FAF9F6; margin-bottom:14px;">
                             <img src="https://images.pexels.com/photos/35473885/pexels-photo-35473885.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940" alt="Terracotta Diya Set" style="width:100%; height:100%; object-fit:cover;">
                         </div>
-                        <span style="font-size:11px; font-weight:700; color:#C85A32;">🎨 Sakib Ansari (Class 10)</span>
+                        <span style="font-size:11px; font-weight:700; color:#C85A32;">Ramesh Kumar • Clay Studio</span>
                         <h3 style="font-size:17px; font-weight:800; margin:4px 0 6px 0; color:#1E293B;">Terracotta Diya Set of 6</h3>
                         <p style="font-size:12px; color:#64748b; line-height:1.5;">Hand-pinched earthen diyas with natural ochre pigments and fine engravings.</p>
                     </div>
@@ -726,14 +726,14 @@ get_header();
                 <div class="card-hover" style="padding:16px; display:flex; flex-direction:column; justify-content:space-between;">
                     <div>
                         <div style="aspect-ratio:1; border-radius:18px; overflow:hidden; background:#FAF9F6; margin-bottom:14px;">
-                            <img src="https://images.pexels.com/photos/18646120/pexels-photo-18646120.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940" alt="Ceramic Vase" style="width:100%; height:100%; object-fit:cover;">
+                            <img src="https://images.pexels.com/photos/18646120/pexels-photo-18646120.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940" alt="Ceramic Coffee Mug" style="width:100%; height:100%; object-fit:cover;">
                         </div>
-                        <span style="font-size:11px; font-weight:700; color:#C85A32;">🎨 Meera Nair (Class 12)</span>
-                        <h3 style="font-size:17px; font-weight:800; margin:4px 0 6px 0; color:#1E293B;">Hand-thrown Ceramic Vase</h3>
-                        <p style="font-size:12px; color:#64748b; line-height:1.5;">Wheel-thrown speckled stoneware vase with matte sage glaze finish.</p>
+                        <span style="font-size:11px; font-weight:700; color:#C85A32;">Meera Nair • Studio Ceramicist</span>
+                        <h3 style="font-size:17px; font-weight:800; margin:4px 0 6px 0; color:#1E293B;">Wheel-thrown Ceramic Mug</h3>
+                        <p style="font-size:12px; color:#64748b; line-height:1.5;">Wheel-thrown speckled stoneware mug with matte sage glaze finish.</p>
                     </div>
                     <div style="border-top:1px solid #E7E0D8; padding-top:12px; display:flex; align-items:center; justify-content:space-between; margin-top:12px;">
-                        <span style="font-size:18px; font-weight:900; color:#1E293B;">₹899</span>
+                        <span style="font-size:18px; font-weight:900; color:#1E293B;">₹499</span>
                         <a href="<?php echo esc_url(home_url('/shop/')); ?>" class="btn-outline" style="padding:6px 14px; font-size:12px;">View Craft</a>
                     </div>
                 </div>
@@ -743,7 +743,7 @@ get_header();
                         <div style="aspect-ratio:1; border-radius:18px; overflow:hidden; background:#FAF9F6; margin-bottom:14px;">
                             <img src="https://images.pexels.com/photos/159862/art-school-supplies-draw-159862.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940" alt="Watercolor Card" style="width:100%; height:100%; object-fit:cover;">
                         </div>
-                        <span style="font-size:11px; font-weight:700; color:#C85A32;">🎨 Ananya Sharma (Class 11)</span>
+                        <span style="font-size:11px; font-weight:700; color:#C85A32;">Ananya Iyer • Watercolor Painter</span>
                         <h3 style="font-size:17px; font-weight:800; margin:4px 0 6px 0; color:#1E293B;">Botanical Watercolor Card</h3>
                         <p style="font-size:12px; color:#64748b; line-height:1.5;">Cold-pressed cotton paper card with wildflower watercolor illustration.</p>
                     </div>
@@ -756,14 +756,14 @@ get_header();
                 <div class="card-hover" style="padding:16px; display:flex; flex-direction:column; justify-content:space-between;">
                     <div>
                         <div style="aspect-ratio:1; border-radius:18px; overflow:hidden; background:#FAF9F6; margin-bottom:14px;">
-                            <img src="https://images.pexels.com/photos/1191531/pexels-photo-1191531.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940" alt="Beaded Bracelet" style="width:100%; height:100%; object-fit:cover;">
+                            <img src="https://images.pexels.com/photos/1191531/pexels-photo-1191531.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940" alt="Wire-Wrapped Pendant" style="width:100%; height:100%; object-fit:cover;">
                         </div>
-                        <span style="font-size:11px; font-weight:700; color:#C85A32;">🎨 Tanvi Joshi (Class 10)</span>
-                        <h3 style="font-size:17px; font-weight:800; margin:4px 0 6px 0; color:#1E293B;">Boho Beaded Bracelet</h3>
-                        <p style="font-size:12px; color:#64748b; line-height:1.5;">Hand-strung glass seed beads with adjustable braided macrame cord.</p>
+                        <span style="font-size:11px; font-weight:700; color:#C85A32;">Kabir Mehta • Metalsmith</span>
+                        <h3 style="font-size:17px; font-weight:800; margin:4px 0 6px 0; color:#1E293B;">Raw Quartz Pendant</h3>
+                        <p style="font-size:12px; color:#64748b; line-height:1.5;">Natural uncut quartz crystal wrapped in silver-plated wire with braided cord.</p>
                     </div>
                     <div style="border-top:1px solid #E7E0D8; padding-top:12px; display:flex; align-items:center; justify-content:space-between; margin-top:12px;">
-                        <span style="font-size:18px; font-weight:900; color:#1E293B;">₹279</span>
+                        <span style="font-size:18px; font-weight:900; color:#1E293B;">₹399</span>
                         <a href="<?php echo esc_url(home_url('/shop/')); ?>" class="btn-outline" style="padding:6px 14px; font-size:12px;">View Craft</a>
                     </div>
                 </div>
@@ -776,9 +776,9 @@ get_header();
         <div class="ak-container" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:36px; align-items:center;">
             <div>
                 <span class="badge-sage" style="margin-bottom:12px;">Our Creator-First Model</span>
-                <h2 style="font-size:32px; font-weight:900; color:#1E293B; line-height:1.2;">Every Purchase Funds a Creator's Future</h2>
+                <h2 style="font-size:32px; font-weight:900; color:#1E293B; line-height:1.2;">Transparent Economics for Independent Makers</h2>
                 <p style="font-size:15px; color:#475569; line-height:1.7; margin-top:12px;">
-                    Unlike mass-produced marketplaces, ArtisansKart is built to empower independent creators and artisans directly. 65% of every transaction is deposited directly into the creator's growth fund.
+                    ArtisansKart connects independent makers directly with buyers across India. Makers receive 90% of their agreed base price, subject to finalized commercial terms, while packaging and shipping stay transparent.
                 </p>
                 <div style="margin-top:24px;">
                     <a href="<?php echo esc_url(home_url('/about/')); ?>" class="btn-outline">
@@ -789,11 +789,11 @@ get_header();
             <div style="background:#ffffff; border:1px solid #E7E0D8; border-radius:24px; padding:32px; box-shadow:0 10px 25px rgba(0,0,0,0.04);">
                 <div style="display:flex; align-items:center; gap:16px; margin-bottom:20px;">
                     <div style="width:48px; height:48px; border-radius:14px; background:#FDF2EE; color:#C85A32; display:flex; align-items:center; justify-content:center; font-size:22px; font-weight:900;">
-                        🎓
+                        ★
                     </div>
                     <div>
-                        <h4 style="font-size:16px; font-weight:800; margin:0; color:#1E293B;">Partner Artisan Studios</h4>
-                        <p style="font-size:12px; color:#64748b; margin:0;">Active across 40+ creative studios in India</p>
+                        <h4 style="font-size:16px; font-weight:800; margin:0; color:#1E293B;">Verified Artisan Studios</h4>
+                        <p style="font-size:12px; color:#64748b; margin:0;">Independent creators vetted across craft disciplines</p>
                     </div>
                 </div>
                 <div style="display:flex; align-items:center; gap:16px; margin-bottom:20px;">
@@ -801,8 +801,8 @@ get_header();
                         📦
                     </div>
                     <div>
-                        <h4 style="font-size:16px; font-weight:800; margin:0; color:#1E293B;">100% Plastic-Free</h4>
-                        <p style="font-size:12px; color:#64748b; margin:0;">Hand-packaged with recyclable papers</p>
+                        <h4 style="font-size:16px; font-weight:800; margin:0; color:#1E293B;">Protective Eco-Forward Packing</h4>
+                        <p style="font-size:12px; color:#64748b; margin:0;">Cushioned kraft packaging for safe delivery</p>
                     </div>
                 </div>
                 <div style="display:flex; align-items:center; gap:16px;">
@@ -810,7 +810,7 @@ get_header();
                         ✨
                     </div>
                     <div>
-                        <h4 style="font-size:16px; font-weight:800; margin:0; color:#1E293B;">Zero Machine Copies</h4>
+                        <h4 style="font-size:16px; font-weight:800; margin:0; color:#1E293B;">Made to Order</h4>
                         <p style="font-size:12px; color:#64748b; margin:0;">Each piece is individually handcrafted</p>
                     </div>
                 </div>
@@ -1033,8 +1033,8 @@ get_header();
                 <div style="width:56px; height:56px; border-radius:18px; background:#FDF2EE; color:#C85A32; font-weight:900; font-size:24px; display:flex; align-items:center; justify-content:center; flex-shrink:0;">4</div>
                 <div>
                     <span class="badge-terracotta">Direct Impact</span>
-                    <h3 style="font-size:20px; font-weight:800; color:#1E293B; margin:4px 0 8px 0;">65% Direct Creator Payout</h3>
-                    <p style="font-size:14px; color:#64748b; line-height:1.7;">65% of the purchase price is deposited directly to the creator for their professional development and craft supplies.</p>
+                    <h3 style="font-size:20px; font-weight:800; color:#1E293B; margin:4px 0 8px 0;">90% of Agreed Base Price</h3>
+                    <p style="font-size:14px; color:#64748b; line-height:1.7;">Makers receive 90% of their agreed base price, subject to finalized commercial terms, while packaging and shipping costs stay transparent.</p>
                 </div>
             </div>
         </div>

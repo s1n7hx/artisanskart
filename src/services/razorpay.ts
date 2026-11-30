@@ -319,7 +319,7 @@ export async function initiateRazorpayPayment(options: RazorpayPaymentOptions): 
     currency: currency || 'INR',
     name: 'ArtisansKart',
     description: options.description || 'Handcrafted Artisan Crafts Purchase',
-    image: 'https://images.unsplash.com/photo-1544717305-2782549b5136?auto=format&fit=crop&w=256&q=80',
+    image: '/assets/aistudio/Elegant_Copper_Ribbon_Monogram_A_be868c52.png',
     order_id: orderId,
     prefill: {
       name: options.customerName || '',
