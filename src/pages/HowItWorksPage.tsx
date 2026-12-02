@@ -40,41 +40,39 @@ export const HowItWorksPage: React.FC = () => {
         ]}
       />
 
-      {/* Page Header */}
+      {/* Classic Bold Uppercase Header */}
       <section className="max-w-4xl mx-auto px-4 md:px-8 text-center pt-6">
-        <span className="text-xs font-semibold uppercase tracking-widest text-[#5c6a58]">
+        <span className="inline-block badge-sage px-4 py-1 rounded-full text-xs font-semibold uppercase tracking-widest">
           Transparent Process
         </span>
-        <h1 className="font-display text-4xl md:text-6xl font-bold text-[#1E293B] mt-3 tracking-tight">
-          How ArtisansKart Works
+        <h1
+          className="font-black uppercase text-[#1E293B] mt-3 tracking-tight"
+          style={{ fontSize: 'clamp(2.25rem, 7vw, 4.5rem)', lineHeight: 0.98 }}
+        >
+          How It Works
         </h1>
         <p className="text-slate-600 text-base md:text-lg max-w-2xl mx-auto mt-4 leading-relaxed">
-          From the creator's workbench to your doorstep — the 5-step journey behind every handcrafted order.
+          From the creator&apos;s workbench to your doorstep — the 5-step journey behind every handcrafted order.
         </p>
       </section>
 
-      {/* The 5 Steps */}
+      {/* Signature White Band with Giant Terracotta Numerals */}
       <section className="max-w-5xl mx-auto px-4 md:px-8">
-        <div className="bg-white rounded-3xl border border-[#e7e0d8] p-6 md:p-14 shadow-xs">
-          <div className="space-y-10">
-            {HOW_IT_WORKS.map((item, idx) => (
-              <div
-                key={item.n}
-                className="flex flex-col sm:flex-row items-start gap-6 pb-10 border-b border-[#f0eae1] last:border-b-0 last:pb-0"
-              >
-                <div className="shrink-0 w-18 h-18 md:w-22 md:h-22 rounded-2xl bg-[#FAF9F6] border border-[#e7e0d8] flex items-center justify-center">
-                  <span className="font-display font-bold text-[#C85A32] select-none text-3xl md:text-4xl">
-                    {item.n}
-                  </span>
-                </div>
-                <div className="flex-1">
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="text-xs uppercase font-bold tracking-widest text-[#5c6a58]">
-                      Stage {idx + 1}
-                    </span>
-                  </div>
-                  <h2 className="text-xl md:text-2xl font-bold text-[#1E293B] mb-2">{item.t}</h2>
-                  <p className="text-slate-600 leading-relaxed text-sm md:text-base max-w-2xl">
+        <div className="bg-white rounded-[2.5rem] border border-[#e7e0d8] px-6 md:px-14 py-10 md:py-16 shadow-xs">
+          <div className="divide-y divide-black/10">
+            {HOW_IT_WORKS.map((item) => (
+              <div key={item.n} className="flex flex-col sm:flex-row items-start gap-6 py-8 first:pt-0 last:pb-0">
+                <span
+                  className="font-black text-[#C85A32] shrink-0 select-none tabular-nums"
+                  style={{ fontSize: 'clamp(2.5rem, 8vw, 84px)', lineHeight: 0.9 }}
+                >
+                  {item.n}
+                </span>
+                <div>
+                  <h2 className="font-bold uppercase text-lg md:text-2xl mb-2 text-[#1E293B]">
+                    {item.t}
+                  </h2>
+                  <p className="text-slate-600 leading-relaxed max-w-xl text-sm md:text-base">
                     {item.d}
                   </p>
                 </div>
@@ -90,7 +88,7 @@ export const HowItWorksPage: React.FC = () => {
           <span className="text-xs font-semibold uppercase tracking-widest text-[#5c6a58]">
             Common Questions
           </span>
-          <h2 className="font-display text-3xl font-bold text-[#1E293B] mt-2">
+          <h2 className="text-3xl font-black uppercase text-[#1E293B] mt-2">
             Frequently Asked Questions
           </h2>
         </div>
@@ -110,8 +108,8 @@ export const HowItWorksPage: React.FC = () => {
 
       {/* Action Banner */}
       <section className="max-w-5xl mx-auto px-4 md:px-8 text-center pb-8">
-        <div className="bg-[#FAF9F6] border border-[#e7e0d8] rounded-3xl p-8 md:p-12">
-          <h2 className="font-display text-2xl md:text-3xl font-bold text-[#1E293B] mb-3">
+        <div className="bg-[#FAF9F6] border border-[#e7e0d8] rounded-[2.5rem] p-8 md:p-12">
+          <h2 className="text-2xl md:text-3xl font-black uppercase text-[#1E293B] mb-3">
             Ready to Explore Handmade Originals?
           </h2>
           <p className="text-slate-600 text-sm max-w-lg mx-auto mb-6">
@@ -120,7 +118,7 @@ export const HowItWorksPage: React.FC = () => {
           <div className="flex flex-wrap justify-center gap-3">
             <Link
               to="/marketplace"
-              className="btn-terracotta text-sm font-semibold px-6 py-3 rounded-xl flex items-center gap-2"
+              className="btn-terracotta text-sm font-semibold px-7 py-3.5 rounded-full flex items-center gap-2"
             >
               <span>Shop All Creations</span>
               <ArrowRight className="w-4 h-4" />
@@ -134,7 +132,7 @@ export const HowItWorksPage: React.FC = () => {
                   navigate('/become-a-maker');
                 }
               }}
-              className="bg-white border border-[#e7e0d8] text-[#1E293B] hover:border-[#1E293B] text-sm font-semibold px-6 py-3 rounded-xl cursor-pointer transition"
+              className="bg-white border border-[#e7e0d8] text-[#1E293B] hover:border-[#1E293B] text-sm font-semibold px-7 py-3.5 rounded-full cursor-pointer transition"
             >
               Apply as Maker / Creator
             </button>

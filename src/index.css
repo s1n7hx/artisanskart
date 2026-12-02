@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: 'Kanit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
 :root {
   --canvas: #FAF9F6;
   --surface: #FFFFFF;
@@ -13,15 +17,15 @@
 html, body {
   background: var(--canvas);
   color: var(--slate);
-  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'Kanit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   scroll-behavior: smooth;
-  overflow-x: hidden;
+  overflow-x: clip;
   max-width: 100vw;
   -webkit-font-smoothing: antialiased;
 }
 
 .font-display {
-  font-family: 'Fraunces', Georgia, serif;
+  font-family: 'Kanit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
 .tabular-nums {
@@ -41,13 +45,13 @@ html, body {
 }
 
 .hero-heading {
-  font-family: 'Fraunces', Georgia, serif;
+  font-family: 'Kanit', sans-serif;
   color: var(--slate);
-  letter-spacing: -0.025em;
+  letter-spacing: -0.02em;
 }
 
 .about-heading {
-  font-family: 'Fraunces', Georgia, serif;
+  font-family: 'Kanit', sans-serif;
   color: var(--slate);
   letter-spacing: -0.02em;
 }

@@ -17,14 +17,14 @@ export const Footer: React.FC = () => {
         {/* Brand Overview */}
         <div className="lg:col-span-2 space-y-4">
           <Link to="/" className="inline-flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl overflow-hidden bg-white border border-slate-700 flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-full overflow-hidden bg-white border border-slate-700 flex items-center justify-center shrink-0">
               <img
                 src="/assets/aistudio/Elegant_Copper_Ribbon_Monogram_A_be868c52.png"
                 alt="ArtisansKart"
                 className="w-full h-full object-cover"
               />
             </div>
-            <span className="font-display text-xl font-bold text-white tracking-tight">
+            <span className="text-xl font-black text-white tracking-tight">
               ArtisansKart<span className="text-[#C85A32]">.in</span>
             </span>
           </Link>

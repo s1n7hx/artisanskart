@@ -11,11 +11,14 @@ import {
   Star,
   Truck,
   Building2,
+  Zap,
+  Images,
 } from 'lucide-react';
 import { Hero } from '../components/Hero';
 import { Marquee } from '../components/Marquee';
 import { useApp } from '../context/AppContext';
 import { SEO } from '../components/SEO';
+import { CATEGORIES, COLLECTIONS } from '../data';
 import { getProductSlug, slugify } from '../types';
 import {
   fetchPublicMakers,
@@ -42,6 +45,7 @@ export const HomePage: React.FC = () => {
     showToast,
   } = useApp();
 
+  const [homeCategory, setHomeCategory] = useState<string>('All');
   const [featuredMakers, setFeaturedMakers] = useState<PublicMakerStorefront[]>([]);
   const [recentReviews, setRecentReviews] = useState<PersistedProductReview[]>([]);
 
@@ -76,21 +80,22 @@ export const HomePage: React.FC = () => {
 
   const formatINR = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
 
-  const spotlightProducts = useMemo(() => products.slice(0, 8), [products]);
-
-  const categoryCards = useMemo(() => {
-    const map = new Map<string, { name: string; count: number; image: string }>();
-    for (const p of products) {
-      const cat = (p.category || 'Handicrafts').trim();
-      const existing = map.get(cat);
-      if (existing) {
-        existing.count += 1;
-      } else {
-        map.set(cat, { name: cat, count: 1, image: p.image || FALLBACK_CRAFT_SVG });
-      }
-    }
-    return Array.from(map.values()).slice(0, 6);
-  }, [products]);
+  const spotlightProducts = useMemo(() => {
+    const base =
+      homeCategory === 'All'
+        ? products
+        : products.filter((p) => {
+            if (p.category === homeCategory) return true;
+            if (
+              homeCategory === 'Paintings' &&
+              (p.category.toLowerCase().includes('paint') || p.category.toLowerCase().includes('canvas'))
+            ) {
+              return true;
+            }
+            return false;
+          });
+    return base.slice(0, 8);
+  }, [products, homeCategory]);
 
   return (
     <div className="space-y-16 md:space-y-24">
@@ -109,84 +114,36 @@ export const HomePage: React.FC = () => {
       {/* Dual-row Craft Showcase Marquee */}
       <Marquee />
 
-      {/* Shop by Craft Category */}
-      {categoryCards.length > 0 && (
-        <section className="max-w-7xl mx-auto px-4 md:px-8">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
-            <div>
-              <span className="text-xs font-semibold uppercase tracking-widest text-[#5c6a58]">
-                Explore Mediums
-              </span>
-              <h2 className="font-display text-3xl md:text-4xl font-bold text-[#1E293B] mt-1">
-                Shop by Craft Category
-              </h2>
-            </div>
-            <Link
-              to="/marketplace"
-              className="inline-flex items-center gap-1.5 text-sm font-bold text-[#C85A32] hover:underline"
-            >
-              <span>Browse Full Catalog</span>
-              <ArrowRight className="w-4 h-4" />
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-            {categoryCards.map((cat) => (
-              <button
-                key={cat.name}
-                type="button"
-                onClick={() => {
-                  setActiveCategory(cat.name);
-                  navigate(`/marketplace?category=${encodeURIComponent(cat.name)}`);
-                }}
-                className="group text-left bg-white rounded-2xl border border-[#e7e0d8] overflow-hidden hover:border-[#C85A32]/60 hover:shadow-md transition cursor-pointer flex flex-col"
-              >
-                <div className="aspect-square bg-[#FAF9F6] overflow-hidden">
-                  <img
-                    src={cat.image}
-                    alt={`${cat.name} handmade crafts`}
-                    loading="lazy"
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).src = FALLBACK_CRAFT_SVG;
-                    }}
-                    className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                  />
-                </div>
-                <div className="p-3.5">
-                  <h3 className="font-bold text-sm text-[#1E293B] group-hover:text-[#C85A32] transition truncate">
-                    {cat.name}
-                  </h3>
-                  <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                    {cat.count} {cat.count === 1 ? 'creation' : 'creations'}
-                  </p>
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Featured Spotlight Creations */}
+      {/* Classic Marketplace Showcase */}
       <section className="max-w-7xl mx-auto px-4 md:px-8">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
-          <div>
-            <span className="text-xs font-semibold uppercase tracking-widest text-[#C85A32]">
-              Handmade With Care
-            </span>
-            <h2 className="font-display text-3xl md:text-4xl font-bold text-[#1E293B] mt-1">
-              Spotlight Artisan Creations
-            </h2>
-            <p className="text-slate-600 mt-1 text-sm md:text-base">
-              Original pieces currently crafted across independent Indian studios.
-            </p>
-          </div>
-          <Link
-            to="/marketplace"
-            className="inline-flex items-center gap-2 btn-terracotta text-xs md:text-sm font-semibold px-5 py-2.5 rounded-xl self-start md:self-auto"
-          >
-            <span>View Full Marketplace</span>
-            <ArrowRight className="w-4 h-4" />
-          </Link>
+        <div className="text-center mb-8">
+          <span className="inline-block badge-sage px-4 py-1 rounded-full text-xs font-semibold uppercase tracking-wider mb-3">
+            Handmade With Care
+          </span>
+          <h2 className="text-3xl md:text-5xl font-black uppercase tracking-tight text-[#1E293B]">
+            The Marketplace
+          </h2>
+          <p className="text-slate-600 mt-2 max-w-2xl mx-auto text-sm md:text-base">
+            Original handmade pieces crafted individually by independent Indian makers across studio batches.
+          </p>
+        </div>
+
+        {/* Iconic Rounded-Full Category Filter Pills */}
+        <div className="flex flex-wrap justify-center gap-2 mb-10">
+          {CATEGORIES.slice(0, 7).map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setHomeCategory(cat)}
+              className={`pill-btn px-5 py-2 rounded-full text-xs sm:text-sm font-semibold cursor-pointer ${
+                cat === homeCategory
+                  ? 'active shadow-sm'
+                  : 'bg-white border border-[#e7e0d8] text-[#1E293B]'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -199,71 +156,86 @@ export const HomePage: React.FC = () => {
               <div
                 key={p.id}
                 onClick={() => navigate(`/product/${productSlug}`)}
-                className="product-card group bg-white rounded-2xl overflow-hidden border border-[#e7e0d8] shadow-xs flex flex-col cursor-pointer"
+                className="bg-white rounded-2xl overflow-hidden card-hover border border-[#f0ebe3] flex flex-col justify-between group cursor-pointer hover:border-[#C85A32]/40"
               >
-                <div className="relative aspect-square overflow-hidden bg-[#FAF9F6]">
-                  <img
-                    src={p.image || FALLBACK_CRAFT_SVG}
-                    alt={`${p.title} — Handmade ${p.category} by ${p.maker}`}
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).src = FALLBACK_CRAFT_SVG;
-                    }}
-                    className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                    loading="lazy"
-                  />
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleWishlist(p.id);
-                    }}
-                    aria-label={wishlisted ? `Remove ${p.title} from wishlist` : `Save ${p.title} to wishlist`}
-                    className={`absolute top-3 right-3 w-10 h-10 rounded-full flex items-center justify-center transition shadow-xs cursor-pointer ${
-                      wishlisted
-                        ? 'bg-rose-50 text-rose-600 border border-rose-200'
-                        : 'bg-white/90 text-slate-600 hover:text-rose-600 border border-[#e7e0d8]'
-                    }`}
-                  >
-                    <Heart className={`w-4 h-4 ${wishlisted ? 'fill-rose-500' : ''}`} />
-                  </button>
-                </div>
-
-                <div className="p-4 sm:p-5 flex flex-col flex-1">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5c6a58]">
-                    {p.category}
-                  </span>
-
-                  <h3 className="font-bold text-[#1E293B] text-base mt-1 mb-1 line-clamp-1 group-hover:text-[#C85A32] transition">
-                    {p.title}
-                  </h3>
-
-                  <div className="flex items-center gap-1.5 text-xs text-slate-500 mb-3">
-                    <User className="w-3.5 h-3.5 text-[#C85A32] shrink-0" />
-                    <Link
-                      to={`/makers/${makerTargetSlug}`}
-                      onClick={(e) => e.stopPropagation()}
-                      className="font-medium text-slate-700 hover:text-[#C85A32] hover:underline truncate"
+                <div>
+                  <div className="relative overflow-hidden bg-[#FAF9F6]">
+                    <img
+                      src={p.image || FALLBACK_CRAFT_SVG}
+                      alt={`${p.title} — Handmade ${p.category} by ${p.maker}`}
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).src = FALLBACK_CRAFT_SVG;
+                      }}
+                      className="w-full h-52 object-cover group-hover:scale-105 transition duration-300"
+                      loading="lazy"
+                    />
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleWishlist(p.id);
+                      }}
+                      aria-label={wishlisted ? `Remove ${p.title} from wishlist` : `Save ${p.title} to wishlist`}
+                      className={`absolute top-3 right-3 w-9 h-9 rounded-full flex items-center justify-center transition shadow-sm cursor-pointer ${
+                        wishlisted
+                          ? 'bg-rose-50 text-rose-600 border border-rose-200'
+                          : 'bg-white/90 text-slate-600 hover:text-rose-600 border border-[#e7e0d8]'
+                      }`}
                     >
-                      {p.maker}
-                    </Link>
-                    {p.reviews > 0 && (
-                      <>
-                        <span className="text-slate-300">•</span>
-                        <span className="text-amber-600 font-semibold shrink-0">
-                          ★ {p.rating} ({p.reviews})
-                        </span>
-                      </>
+                      <Heart className={`w-4 h-4 ${wishlisted ? 'fill-rose-500' : ''}`} />
+                    </button>
+                    {p.images && p.images.length > 1 && (
+                      <span className="absolute bottom-2.5 right-2.5 bg-black/65 backdrop-blur-xs text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
+                        <Images className="w-3 h-3" /> {p.images.length} photos
+                      </span>
                     )}
                   </div>
 
-                  <div className="mt-auto pt-3 border-t border-[#f0eae1] flex items-center justify-between">
-                    <div>
-                      <span className="text-[11px] text-slate-400 block">Price</span>
-                      <span className="text-lg font-black text-[#1E293B] tabular-nums">
-                        {formatINR(p.price)}
-                      </span>
-                    </div>
+                  <div className="p-4 pb-2">
+                    <Link
+                      to={`/makers/${makerTargetSlug}`}
+                      onClick={(e) => e.stopPropagation()}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#C85A32] bg-[#C85A32]/10 hover:bg-[#C85A32]/20 px-2.5 py-1 rounded-full mb-2 transition max-w-full"
+                    >
+                      <User className="w-3 h-3 shrink-0" />
+                      <span className="truncate">Made by {p.maker}</span>
+                    </Link>
 
+                    <h3 className="font-bold text-base leading-snug mb-1 text-[#1E293B] line-clamp-1 group-hover:text-[#C85A32] transition">
+                      {p.title}
+                    </h3>
+                    <p className="text-xs text-slate-400 mb-2 line-clamp-1">{p.category}</p>
+
+                    {p.description && (
+                      <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed mb-2">
+                        {p.description}
+                      </p>
+                    )}
+
+                    {p.reviews > 0 && (
+                      <div className="flex items-center gap-1 mb-1">
+                        <span className="text-amber-500 text-xs font-bold">★ {p.rating}</span>
+                        <span className="text-xs text-slate-400">({p.reviews})</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-4 pt-2 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xl font-black text-[#1E293B] tabular-nums">
+                      {formatINR(p.price)}
+                    </p>
+                    <Link
+                      to={`/product/${productSlug}`}
+                      onClick={(e) => e.stopPropagation()}
+                      className="text-xs font-semibold text-[#1E293B] underline decoration-[#C85A32] underline-offset-4 hover:text-[#C85A32]"
+                    >
+                      View Details
+                    </Link>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={(e) => {
@@ -271,16 +243,146 @@ export const HomePage: React.FC = () => {
                         addToCart(p.id);
                         showToast(`Added "${p.title}" to cart!`, 'shopping-cart');
                       }}
-                      className="w-11 h-11 rounded-xl bg-[#1E293B] text-white flex items-center justify-center hover:bg-[#C85A32] transition cursor-pointer shadow-xs"
-                      aria-label={`Add ${p.title} to cart`}
+                      className="px-3 py-2.5 rounded-full border border-[#1E293B] text-[#1E293B] hover:bg-[#1E293B] hover:text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <ShoppingCart className="w-4 h-4" />
+                      <ShoppingCart className="w-3.5 h-3.5" />
+                      <span>Add to Cart</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        addToCart(p.id);
+                        navigate(`/checkout?product=${productSlug}&qty=1`);
+                      }}
+                      className="px-3 py-2.5 rounded-full bg-[#C85A32] text-white hover:bg-[#b04a25] text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                    >
+                      <Zap className="w-3.5 h-3.5 fill-current" />
+                      <span>Order Now</span>
                     </button>
                   </div>
                 </div>
               </div>
             );
           })}
+        </div>
+
+        <div className="text-center mt-10">
+          <Link
+            to="/marketplace"
+            onClick={() => setActiveCategory(homeCategory)}
+            className="inline-flex items-center gap-2 btn-terracotta text-sm font-semibold px-8 py-3.5 rounded-full shadow-md"
+          >
+            <span>Explore Full Marketplace</span>
+            <ArrowRight className="w-4 h-4" />
+          </Link>
+        </div>
+      </section>
+
+      {/* Restored Signature Dark-Slate Collections Section */}
+      <section className="bg-[#1E293B] rounded-[2.5rem] md:rounded-[3.5rem] px-4 md:px-10 py-16 md:py-24 text-white mx-2 sm:mx-4 md:mx-6 overflow-hidden">
+        <div className="max-w-6xl mx-auto">
+          <div className="text-center mb-12 md:mb-16">
+            <span className="text-[#8A9A86] text-xs font-semibold uppercase tracking-widest">
+              Curated Series
+            </span>
+            <h2
+              className="font-black uppercase text-white tracking-tight mt-2"
+              style={{ fontSize: 'clamp(2.25rem, 6vw, 4.5rem)', lineHeight: 1 }}
+            >
+              Collections
+            </h2>
+            <p className="text-white/70 text-sm md:text-base max-w-xl mx-auto mt-3">
+              Terracotta ceramics, hand-hooked crochet florals, folk art paper goods, and crafted accessories from verified Indian studios.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 md:gap-8">
+            {COLLECTIONS.map((c) => (
+              <div
+                key={c.n}
+                className="rounded-[2rem] border-2 border-white/15 bg-[#1E293B] p-5 md:p-7 shadow-2xl flex flex-col justify-between"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <div className="flex items-center gap-3.5">
+                      <span className="text-white font-black text-3xl md:text-4xl leading-none tabular-nums">
+                        {c.n}
+                      </span>
+                      <div>
+                        <p className="text-[#8A9A86] text-[11px] uppercase tracking-widest font-semibold">
+                          {c.cat}
+                        </p>
+                        <h3 className="text-white text-lg md:text-xl font-bold">{c.title}</h3>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveCategory(c.category);
+                        navigate(`/marketplace?category=${encodeURIComponent(c.category)}`);
+                      }}
+                      className="border-2 border-white/40 text-white rounded-full px-5 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-white/10 transition cursor-pointer"
+                    >
+                      Shop Category
+                    </button>
+                  </div>
+                  <p className="text-white/65 text-xs md:text-sm mb-5 leading-relaxed">{c.desc}</p>
+                </div>
+
+                <div className="flex gap-3 h-[190px] sm:h-[220px]">
+                  <div className="w-2/5 flex flex-col gap-3">
+                    <img
+                      src={c.img1}
+                      alt={c.title}
+                      loading="lazy"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).src = FALLBACK_CRAFT_SVG;
+                      }}
+                      className="rounded-[1.25rem] object-cover w-full h-[44%]"
+                    />
+                    <img
+                      src={c.img2}
+                      alt={c.title}
+                      loading="lazy"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).src = FALLBACK_CRAFT_SVG;
+                      }}
+                      className="rounded-[1.25rem] object-cover w-full h-[56%]"
+                    />
+                  </div>
+                  <div className="w-3/5">
+                    <img
+                      src={c.img3}
+                      alt={c.title}
+                      loading="lazy"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).src = FALLBACK_CRAFT_SVG;
+                      }}
+                      className="rounded-[1.25rem] object-cover w-full h-full"
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="text-center mt-10 flex flex-wrap justify-center gap-3">
+            <Link
+              to="/collections"
+              className="btn-terracotta text-sm font-semibold px-7 py-3.5 rounded-full inline-flex items-center gap-2 shadow-lg"
+            >
+              <span>Browse Curated Collections</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+            <Link
+              to="/track"
+              className="bg-white/10 hover:bg-white/20 text-white border border-white/25 text-sm font-semibold px-7 py-3.5 rounded-full transition"
+            >
+              Track Existing Order
+            </Link>
+          </div>
         </div>
       </section>
 
@@ -292,13 +394,13 @@ export const HomePage: React.FC = () => {
               <span className="text-xs font-semibold uppercase tracking-widest text-[#5c6a58]">
                 Independent Craft Studios
               </span>
-              <h2 className="font-display text-3xl md:text-4xl font-bold text-[#1E293B] mt-1">
+              <h2 className="text-3xl md:text-4xl font-black uppercase text-[#1E293B] mt-1">
                 Featured Makers
               </h2>
             </div>
             <Link
               to="/makers"
-              className="inline-flex items-center gap-1.5 text-sm font-bold text-[#C85A32] hover:underline"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full border border-[#e7e0d8] bg-white text-xs sm:text-sm font-bold text-[#1E293B] hover:border-[#C85A32] hover:text-[#C85A32] transition self-start sm:self-auto"
             >
               <span>Meet All Makers</span>
               <ArrowRight className="w-4 h-4" />
@@ -317,11 +419,11 @@ export const HomePage: React.FC = () => {
                     <img
                       src={maker.avatarUrl}
                       alt={maker.name}
-                      className="w-14 h-14 rounded-2xl object-cover border border-[#e7e0d8] shrink-0"
+                      className="w-14 h-14 rounded-full object-cover border border-[#e7e0d8] shrink-0"
                       referrerPolicy="no-referrer"
                     />
                   ) : (
-                    <div className="w-14 h-14 rounded-2xl bg-[#C85A32]/10 text-[#C85A32] font-display text-2xl font-bold flex items-center justify-center shrink-0">
+                    <div className="w-14 h-14 rounded-full bg-[#C85A32]/10 text-[#C85A32] text-2xl font-black flex items-center justify-center shrink-0">
                       {maker.name.charAt(0).toUpperCase()}
                     </div>
                   )}
@@ -329,7 +431,7 @@ export const HomePage: React.FC = () => {
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C85A32]">
                       {maker.craftSpecialty}
                     </span>
-                    <h3 className="font-display text-xl font-bold text-[#1E293B] group-hover:text-[#C85A32] transition truncate">
+                    <h3 className="text-xl font-bold text-[#1E293B] group-hover:text-[#C85A32] transition truncate">
                       {maker.name}
                     </h3>
                     <p className="text-xs text-slate-500 flex items-center gap-1 truncate">
@@ -353,98 +455,68 @@ export const HomePage: React.FC = () => {
         </section>
       )}
 
-      {/* Fair Pricing & How It Works */}
+      {/* Fair Pricing & How It Works Section */}
       <section className="max-w-7xl mx-auto px-4 md:px-8">
-        <div className="text-center max-w-2xl mx-auto mb-12">
-          <span className="text-xs font-semibold uppercase tracking-widest text-[#5c6a58]">
-            Fair Pricing &amp; Transparency
-          </span>
-          <h2 className="font-display text-3xl md:text-4xl font-bold text-[#1E293B] mt-2">
-            Built for Independent Makers &amp; Patrons
-          </h2>
-          <p className="text-slate-600 mt-2 text-sm md:text-base leading-relaxed">
-            Makers receive 90% of their agreed base price, subject to the finalized commercial agreement. Storefront pricing transparently reflects packaging, pan-India courier fulfillment, and platform operations.
-          </p>
-        </div>
-
-        <div className="grid md:grid-cols-3 gap-6">
-          <div className="bg-white rounded-2xl p-7 border border-[#e7e0d8] shadow-xs">
-            <div className="w-11 h-11 rounded-xl bg-[#C85A32]/10 flex items-center justify-center text-[#C85A32] mb-4">
-              <Heart className="w-5 h-5" />
-            </div>
-            <h3 className="text-lg font-bold text-[#1E293B] mb-2">90% Agreed Base Price</h3>
-            <p className="text-slate-600 text-sm leading-relaxed">
-              Makers set and confirm their craft base price upfront and receive 90% of that agreed amount upon order fulfillment.
-            </p>
-          </div>
-
-          <div className="bg-white rounded-2xl p-7 border border-[#e7e0d8] shadow-xs">
-            <div className="w-11 h-11 rounded-xl bg-[#8A9A86]/20 flex items-center justify-center text-[#5c6a58] mb-4">
-              <Leaf className="w-5 h-5" />
-            </div>
-            <h3 className="text-lg font-bold text-[#1E293B] mb-2">Made-On-Demand Craftsmanship</h3>
-            <p className="text-slate-600 text-sm leading-relaxed">
-              Every piece is handcrafted individually in studio batches without factory deadstock, typically ready for dispatch in 2–4 working days.
-            </p>
-          </div>
-
-          <div className="bg-white rounded-2xl p-7 border border-[#e7e0d8] shadow-xs">
-            <div className="w-11 h-11 rounded-xl bg-[#1E293B]/10 flex items-center justify-center text-[#1E293B] mb-4">
-              <Truck className="w-5 h-5" />
-            </div>
-            <h3 className="text-lg font-bold text-[#1E293B] mb-2">Clear Shipping &amp; Safe Transit</h3>
-            <p className="text-slate-600 text-sm leading-relaxed">
-              Pan-India NimbusPost courier delivery (₹49 flat, free over ₹499) plus ₹30 protective packaging with remake or refund protection against transit damage.
-            </p>
-          </div>
-        </div>
-
-        <div className="text-center mt-8 flex flex-wrap justify-center gap-6">
-          <Link
-            to="/how-it-works"
-            className="inline-flex items-center gap-1.5 text-sm font-bold text-[#C85A32] hover:underline"
-          >
-            <span>See 5-Step Process</span>
-            <ArrowRight className="w-4 h-4" />
-          </Link>
-          <Link
-            to="/about"
-            className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-700 hover:text-[#C85A32]"
-          >
-            <span>Read Our Mission</span>
-            <ArrowRight className="w-4 h-4" />
-          </Link>
-        </div>
-      </section>
-
-      {/* Curated Collections Teaser */}
-      <section className="max-w-7xl mx-auto px-4 md:px-8">
-        <div className="bg-[#1E293B] text-white rounded-3xl p-8 md:p-14 relative overflow-hidden shadow-xl">
-          <div className="max-w-xl relative z-10">
-            <span className="text-[#8A9A86] text-xs font-semibold uppercase tracking-widest">
-              Curated Series
+        <div className="bg-white rounded-[2.5rem] border border-[#e7e0d8] p-6 sm:p-10 md:p-14 shadow-xs">
+          <div className="text-center max-w-2xl mx-auto mb-12">
+            <span className="inline-block badge-sage px-4 py-1 rounded-full text-xs font-semibold uppercase tracking-widest mb-3">
+              Fair Pricing &amp; Transparency
             </span>
-            <h2 className="font-display text-3xl md:text-5xl font-bold tracking-tight mt-3 mb-4">
-              Explore Signature Craft Collections
+            <h2 className="text-3xl md:text-5xl font-black uppercase text-[#1E293B]">
+              How ArtisansKart Works
             </h2>
-            <p className="text-white/75 text-sm md:text-base mb-8 leading-relaxed">
-              Experience the warmth of terracotta ceramics, crocheted florals, botanical prints, and handmade accessories crafted across verified Indian studios.
+            <p className="text-slate-600 mt-3 text-sm md:text-base leading-relaxed">
+              Makers receive 90% of their agreed base price, subject to the finalized commercial agreement. Storefront pricing transparently reflects packaging, pan-India courier fulfillment, and platform operations.
             </p>
-            <div className="flex flex-wrap gap-3">
-              <Link
-                to="/collections"
-                className="btn-terracotta text-sm font-semibold px-6 py-3 rounded-xl flex items-center gap-2"
-              >
-                <span>View All Collections</span>
-                <ArrowRight className="w-4 h-4" />
-              </Link>
-              <Link
-                to="/track"
-                className="bg-white/10 hover:bg-white/20 text-white border border-white/20 text-sm font-semibold px-6 py-3 rounded-xl transition"
-              >
-                Track Existing Order
-              </Link>
+          </div>
+
+          <div className="grid md:grid-cols-3 gap-6">
+            <div className="bg-[#FAF9F6] rounded-2xl p-6 border border-[#e7e0d8]">
+              <div className="w-11 h-11 rounded-full bg-[#C85A32]/10 flex items-center justify-center text-[#C85A32] mb-4">
+                <Heart className="w-5 h-5" />
+              </div>
+              <h3 className="text-lg font-bold text-[#1E293B] mb-2">90% Agreed Base Price</h3>
+              <p className="text-slate-600 text-sm leading-relaxed">
+                Makers set and confirm their craft base price upfront and receive 90% of that agreed amount upon order fulfillment.
+              </p>
             </div>
+
+            <div className="bg-[#FAF9F6] rounded-2xl p-6 border border-[#e7e0d8]">
+              <div className="w-11 h-11 rounded-full bg-[#8A9A86]/20 flex items-center justify-center text-[#5c6a58] mb-4">
+                <Leaf className="w-5 h-5" />
+              </div>
+              <h3 className="text-lg font-bold text-[#1E293B] mb-2">Made-On-Demand Craftsmanship</h3>
+              <p className="text-slate-600 text-sm leading-relaxed">
+                Every piece is handcrafted individually in studio batches without factory deadstock, typically ready for dispatch in 2–4 working days.
+              </p>
+            </div>
+
+            <div className="bg-[#FAF9F6] rounded-2xl p-6 border border-[#e7e0d8]">
+              <div className="w-11 h-11 rounded-full bg-[#1E293B]/10 flex items-center justify-center text-[#1E293B] mb-4">
+                <Truck className="w-5 h-5" />
+              </div>
+              <h3 className="text-lg font-bold text-[#1E293B] mb-2">Clear Shipping &amp; Safe Transit</h3>
+              <p className="text-slate-600 text-sm leading-relaxed">
+                Pan-India NimbusPost courier delivery (₹49 flat, free over ₹499) plus ₹30 protective packaging with remake or refund protection against transit damage.
+              </p>
+            </div>
+          </div>
+
+          <div className="text-center mt-10 flex flex-wrap justify-center gap-3">
+            <Link
+              to="/how-it-works"
+              className="btn-terracotta inline-flex items-center gap-2 text-sm font-semibold px-7 py-3 rounded-full"
+            >
+              <span>See 5-Step Process</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+            <Link
+              to="/about"
+              className="inline-flex items-center gap-2 bg-white border border-[#e7e0d8] hover:border-[#1E293B] text-sm font-semibold text-[#1E293B] px-7 py-3 rounded-full transition"
+            >
+              <span>About ArtisansKart</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
           </div>
         </div>
       </section>
@@ -456,7 +528,7 @@ export const HomePage: React.FC = () => {
             <span className="text-xs font-semibold uppercase tracking-widest text-[#C85A32]">
               Patron Stories
             </span>
-            <h2 className="font-display text-3xl font-bold text-[#1E293B] mt-1">
+            <h2 className="text-3xl font-black uppercase text-[#1E293B] mt-1">
               Recent Customer Reviews
             </h2>
           </div>
@@ -478,7 +550,7 @@ export const HomePage: React.FC = () => {
                     </span>
                   )}
                 </div>
-                <p className="text-sm text-slate-600 leading-relaxed">"{rev.comment}"</p>
+                <p className="text-sm text-slate-600 leading-relaxed">&ldquo;{rev.comment}&rdquo;</p>
                 <div className="pt-2 border-t border-[#f0eae1] text-xs">
                   <span className="font-bold text-[#1E293B]">{rev.authorName}</span>
                   {rev.authorCity && <span className="text-slate-400"> • {rev.authorCity}</span>}
@@ -491,12 +563,12 @@ export const HomePage: React.FC = () => {
 
       {/* Become a Maker CTA */}
       <section className="max-w-7xl mx-auto px-4 md:px-8 pb-10">
-        <div className="bg-linear-to-br from-[#FAF9F6] to-[#f4ebe1] rounded-3xl border border-[#e7e0d8] p-8 md:p-12 flex flex-col md:flex-row items-center justify-between gap-8">
+        <div className="bg-linear-to-br from-[#FAF9F6] to-[#f4ebe1] rounded-[2.5rem] border border-[#e7e0d8] p-8 md:p-12 flex flex-col md:flex-row items-center justify-between gap-8">
           <div className="max-w-xl">
             <span className="text-xs font-semibold uppercase tracking-widest text-[#5c6a58]">
               Partner With Us
             </span>
-            <h2 className="font-display text-2xl md:text-3xl font-bold text-[#1E293B] mt-2 mb-3">
+            <h2 className="text-2xl md:text-3xl font-black uppercase text-[#1E293B] mt-2 mb-3">
               Are you an independent maker or craft studio?
             </h2>
             <p className="text-slate-600 text-sm leading-relaxed">
@@ -507,14 +579,14 @@ export const HomePage: React.FC = () => {
             <button
               type="button"
               onClick={handleOpenMaker}
-              className="btn-terracotta text-xs md:text-sm font-semibold px-6 py-3.5 rounded-xl flex items-center gap-2 cursor-pointer shadow-md"
+              className="btn-terracotta text-xs md:text-sm font-semibold px-7 py-3.5 rounded-full flex items-center gap-2 cursor-pointer shadow-md"
             >
               <Sparkles className="w-4 h-4" />
               <span>Apply as Maker</span>
             </button>
             <Link
               to="/makers"
-              className="bg-white border border-[#e7e0d8] text-[#1E293B] hover:border-[#1E293B] text-xs md:text-sm font-semibold px-6 py-3.5 rounded-xl transition"
+              className="bg-white border border-[#e7e0d8] text-[#1E293B] hover:border-[#1E293B] text-xs md:text-sm font-semibold px-7 py-3.5 rounded-full transition"
             >
               View Creator Directory
             </Link>

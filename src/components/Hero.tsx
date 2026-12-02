@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BadgeCheck, ShoppingBasket, PencilRuler, Flame, Edit2 } from 'lucide-react';
+import { Sparkles, ShoppingBasket, PencilRuler, Flame, Edit2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
 interface HeroProps {
@@ -10,7 +10,7 @@ interface HeroProps {
 const FALLBACK_HERO_SVG =
   'data:image/svg+xml;utf8,' +
   encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1000" viewBox="0 0 800 1000"><rect width="800" height="1000" fill="#F2ECE4"/><circle cx="400" cy="460" r="110" fill="#E2D5C5"/><text x="400" y="640" text-anchor="middle" font-family="serif" font-size="28" fill="#64748B">ArtisansKart Studio</text></svg>`
+    `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1000" viewBox="0 0 800 1000"><rect width="800" height="1000" fill="#F2ECE4"/><circle cx="400" cy="460" r="110" fill="#E2D5C5"/><text x="400" y="640" text-anchor="middle" font-family="sans-serif" font-size="28" fill="#64748B">ArtisansKart Studio</text></svg>`
   );
 
 export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSignup }) => {
@@ -138,7 +138,7 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
     .replace(/students?/gi, 'independent creators')
     .replace(/campus/gi, 'artisan studio');
 
-  // Strict factual counts derived from live catalog/backend stats
+  // Factual counts from live catalog/backend
   const liveCatalogCount =
     marketplaceStats?.publishedProductsCount && marketplaceStats.publishedProductsCount > 0
       ? marketplaceStats.publishedProductsCount
@@ -148,18 +148,18 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
   return (
     <section
       id="home"
-      className="relative flex flex-col justify-center overflow-hidden px-4 md:px-10 pt-8 pb-14 md:py-16"
+      className="relative flex flex-col justify-center overflow-hidden px-4 md:px-10 pt-8 pb-16 md:py-16"
     >
-      <div className="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_18%_22%,rgba(200,90,50,0.08),transparent_44%),radial-gradient(circle_at_82%_75%,rgba(138,154,134,0.14),transparent_48%)]" />
+      <div className="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_20%_25%,rgba(200,90,50,0.08),transparent_45%),radial-gradient(circle_at_80%_75%,rgba(138,154,134,0.14),transparent_50%)]" />
 
-      <div className="max-w-7xl mx-auto w-full grid md:grid-cols-2 gap-10 lg:gap-14 items-center">
+      <div className="max-w-7xl mx-auto w-full grid md:grid-cols-2 gap-10 items-center">
         <div>
-          <div className="fade-in visible inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#5c6a58] mb-5">
-            <BadgeCheck className="w-4 h-4 text-[#C85A32]" />
-            <span>{displayBadge || 'India’s Marketplace for Independent Handmade Creators'}</span>
-          </div>
+          <span className="fade-in visible inline-flex items-center gap-1.5 badge-sage px-4 py-1.5 rounded-full text-xs font-semibold uppercase tracking-wider mb-5">
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{displayBadge || "India's Marketplace for Independent Handmade Creators"}</span>
+          </span>
 
-          <h1 className="hero-heading font-display font-bold leading-[1.03] tracking-tight text-4xl sm:text-5xl lg:text-6xl text-[#1E293B]">
+          <h1 className="hero-heading font-black uppercase leading-[0.95] tracking-tight text-4xl sm:text-5xl lg:text-[3.75rem] text-[#1E293B]">
             {displayH1}
             {displayH2 && (
               <>
@@ -183,15 +183,15 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
             <button
               type="button"
               onClick={onExploreMarketplace}
-              className="btn-terracotta font-semibold px-7 py-3.5 rounded-xl text-sm md:text-base flex items-center gap-2 cursor-pointer shadow-xs"
+              className="btn-terracotta font-semibold px-7 py-3.5 rounded-full text-sm md:text-base flex items-center gap-2 cursor-pointer shadow-sm"
             >
               <ShoppingBasket className="w-4 h-4" />
-              <span>Shop Handmade</span>
+              <span>Explore Marketplace</span>
             </button>
             <button
               type="button"
               onClick={onOpenMakerSignup}
-              className="font-semibold px-7 py-3.5 rounded-xl text-sm md:text-base border-2 border-[#1E293B]/20 text-[#1E293B] hover:bg-[#1E293B]/5 flex items-center gap-2 cursor-pointer transition"
+              className="font-semibold px-7 py-3.5 rounded-full text-sm md:text-base border-2 border-[#1E293B]/20 text-[#1E293B] hover:bg-[#1E293B]/5 flex items-center gap-2 cursor-pointer transition"
             >
               <PencilRuler className="w-4 h-4" />
               <span>Become a Maker</span>
@@ -201,7 +201,7 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
                 type="button"
                 onClick={() => setIsWpModalOpen(true)}
                 title="Customize photos, text and animations"
-                className="text-xs text-slate-500 hover:text-[#C85A32] flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-dashed border-[#E7E0D8] hover:border-[#C85A32] transition bg-white/70 cursor-pointer"
+                className="text-xs text-slate-500 hover:text-[#C85A32] flex items-center gap-1.5 px-3.5 py-2.5 rounded-full border border-dashed border-[#E7E0D8] hover:border-[#C85A32] transition bg-white/70 cursor-pointer"
               >
                 <Edit2 className="w-3.5 h-3.5" />
                 <span>Edit Hero</span>
@@ -209,27 +209,23 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
             )}
           </div>
 
-          {/* Grounded Marketplace Facts */}
-          <div className="mt-10 pt-7 border-t border-[#e7e0d8] grid grid-cols-3 gap-4 max-w-lg">
+          {/* Factual Stats Strip */}
+          <div className="mt-10 pt-7 border-t border-[#e7e0d8] flex flex-wrap gap-8 sm:gap-10">
             <div>
               <p className="text-2xl sm:text-3xl font-black text-[#C85A32] tabular-nums">90%</p>
-              <p className="text-xs text-slate-500 font-medium mt-0.5 leading-snug">
-                Of Agreed Base Price to Makers
-              </p>
+              <p className="text-xs text-slate-500 font-medium mt-0.5">Of Agreed Base Price</p>
             </div>
             <div>
               <p className="text-2xl sm:text-3xl font-black text-[#1E293B] tabular-nums">
                 {liveCatalogCount > 0 ? liveCatalogCount : 'Curated'}
               </p>
-              <p className="text-xs text-slate-500 font-medium mt-0.5 leading-snug">
-                Live Handmade Pieces
-              </p>
+              <p className="text-xs text-slate-500 font-medium mt-0.5">Handmade Pieces</p>
             </div>
             <div>
-              <p className="text-2xl sm:text-3xl font-black text-[#5c6a58] tabular-nums">
+              <p className="text-2xl sm:text-3xl font-black text-[#8A9A86] tabular-nums">
                 {liveStudiosCount > 0 ? liveStudiosCount : 'Pan-India'}
               </p>
-              <p className="text-xs text-slate-500 font-medium mt-0.5 leading-snug">
+              <p className="text-xs text-slate-500 font-medium mt-0.5">
                 {liveStudiosCount > 0 ? 'Active Creator Studios' : 'Courier Delivery'}
               </p>
             </div>
@@ -268,7 +264,7 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
                 setLeftLoaded(true);
               }}
             />
-            <span className="absolute bottom-2 left-2 bg-[#1E293B]/85 text-white text-[10px] font-semibold px-2.5 py-0.5 rounded-md z-10">
+            <span className="absolute bottom-2 left-2 bg-[#1E293B]/85 text-white text-[10px] font-semibold px-2.5 py-0.5 rounded-full z-10">
               {heroContent.leftTag}
             </span>
           </div>
@@ -328,7 +324,7 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
                 setRightLoaded(true);
               }}
             />
-            <span className="absolute bottom-2 right-2 bg-[#C85A32]/90 text-white text-[10px] font-semibold px-2.5 py-0.5 rounded-md z-10">
+            <span className="absolute bottom-2 right-2 bg-[#C85A32]/90 text-white text-[10px] font-semibold px-2.5 py-0.5 rounded-full z-10">
               {heroContent.rightTag}
             </span>
           </div>
