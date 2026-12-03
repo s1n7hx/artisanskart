@@ -34,9 +34,21 @@ export const ActivityLogsSection: React.FC = () => {
         l.summary.toLowerCase().includes(q) ||
         l.action.toLowerCase().includes(q) ||
         l.actorEmail.toLowerCase().includes(q) ||
-        l.entityType.toLowerCase().includes(q)
+        l.entityType.toLowerCase().includes(q) ||
+        (l.targetUserId || '').toLowerCase().includes(q) ||
+        (l.operationType || '').toLowerCase().includes(q)
     );
   }, [logs, search]);
+
+  const formatDiffVal = (val: unknown) => {
+    if (val === undefined || val === null) return '—';
+    if (typeof val === 'string') return val;
+    try {
+      return JSON.stringify(val);
+    } catch {
+      return String(val);
+    }
+  };
 
   return (
     <div className="bg-white rounded-3xl p-6 md:p-8 border border-[#e7e0d8] shadow-xs space-y-5">
@@ -47,7 +59,7 @@ export const ActivityLogsSection: React.FC = () => {
             Immutable Admin Activity Logs ({logs.length})
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Every catalog edit, maker sync, CMS publish, permission grant, and settings update recorded with actor timestamp.
+            Every role change, maker application decision, permission grant, catalog edit, and settings update recorded with actor &amp; state diff.
           </p>
         </div>
 
@@ -89,18 +101,33 @@ export const ActivityLogsSection: React.FC = () => {
           {filtered.map((log) => (
             <div
               key={log.id}
-              className="p-4 rounded-2xl bg-[#FAF9F6] border border-[#e7e0d8] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+              className="p-4 rounded-2xl bg-[#FAF9F6] border border-[#e7e0d8] flex flex-col sm:flex-row sm:items-start justify-between gap-2 text-xs"
             >
-              <div className="space-y-1 min-w-0">
+              <div className="space-y-1.5 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono font-bold text-[10px] px-2 py-0.5 rounded bg-[#1E293B] text-white">
                     {log.action}
                   </span>
+                  {log.operationType && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#C85A32]/10 text-[#C85A32]">
+                      {log.operationType}
+                    </span>
+                  )}
                   <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
                     {log.entityType}
                   </span>
+                  {log.targetUserId && (
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                      Target: {log.targetUserId.slice(0, 18)}
+                    </span>
+                  )}
                 </div>
                 <p className="font-bold text-[#1E293B]">{log.summary}</p>
+                {(log.previousValue !== undefined || log.newValue !== undefined) && (
+                  <p className="text-[11px] font-mono text-slate-600 bg-white px-2.5 py-1 rounded-lg border border-slate-200 inline-block max-w-full overflow-x-auto">
+                    {formatDiffVal(log.previousValue)} &rarr; {formatDiffVal(log.newValue)}
+                  </p>
+                )}
                 <p className="text-[11px] text-slate-500">
                   Actor: <span className="font-mono">{log.actorEmail}</span> ({log.actorRole})
                 </p>

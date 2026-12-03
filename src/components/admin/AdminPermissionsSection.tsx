@@ -16,7 +16,6 @@ import {
   DEFAULT_ADMIN_PERMISSIONS_CLIENT,
 } from '../../constants/cmsDefaults';
 import { saveAdminPermissionsApi } from '../../services/adminApi';
-import { updateUserStatus } from '../../services/supabase';
 
 interface AdminPermissionsSectionProps {
   usersList: UserAccount[];
@@ -31,6 +30,7 @@ interface AdminPermissionsSectionProps {
   onGrantUserStatus: (userId: string, newStatus: UserStatus) => Promise<void>;
   onPromoteUserRole: (userId: string, newRole: UserRole, newStatus?: UserStatus) => Promise<void>;
   onRemoveUserAccount: (userId: string) => Promise<void>;
+  onRefreshUsers?: () => Promise<any>;
   showToast: (message: string, icon?: string) => void;
 }
 
@@ -41,6 +41,7 @@ export const AdminPermissionsSection: React.FC<AdminPermissionsSectionProps> = (
   onGrantUserStatus,
   onPromoteUserRole,
   onRemoveUserAccount,
+  onRefreshUsers,
   showToast,
 }) => {
   const [isAddingUser, setIsAddingUser] = useState(false);
@@ -55,6 +56,9 @@ export const AdminPermissionsSection: React.FC<AdminPermissionsSectionProps> = (
   const [roleFilter, setRoleFilter] = useState<'all' | 'master_admin' | 'admin' | 'maker' | 'customer'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'approved' | 'pending' | 'rejected'>('all');
   const [roleDrafts, setRoleDrafts] = useState<Record<string, UserRole>>({});
+  const [applyingRoleId, setApplyingRoleId] = useState<string | null>(null);
+  const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
+  const [refreshingUsers, setRefreshingUsers] = useState(false);
 
   // Co-Admin Granular Permissions Drawer
   const [permModalUser, setPermModalUser] = useState<UserAccount | null>(null);
@@ -120,13 +124,13 @@ export const AdminPermissionsSection: React.FC<AdminPermissionsSectionProps> = (
     if (!permModalUser) return;
     setSavingPerms(true);
     try {
-      const saved = await saveAdminPermissionsApi({
+      await saveAdminPermissionsApi({
         userId: permModalUser.id,
         email: permModalUser.email,
         permissions: permDraft,
       });
-      permModalUser.adminPermissions = saved;
-      showToast(`Updated granular Co-Admin permissions for ${permModalUser.name}!`, 'shield-check');
+      await onRefreshUsers?.();
+      showToast(`Saved granular Co-Admin permissions for ${permModalUser.name}!`, 'shield-check');
       setPermModalUser(null);
     } catch (err: any) {
       showToast(err.message || 'Failed to update permissions.', 'alert-circle');
@@ -144,20 +148,41 @@ export const AdminPermissionsSection: React.FC<AdminPermissionsSectionProps> = (
             Admin Users, Role Authorization &amp; RBAC Matrix ({usersList.length})
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Authorize emails, assign roles, and configure granular section permissions for Co-Admins.
+            Authorize emails, persist user roles in Supabase, and configure granular section permissions for Co-Admins.
           </p>
         </div>
 
-        {isMasterAdmin && (
-          <button
-            type="button"
-            onClick={() => setIsAddingUser((v) => !v)}
-            className="px-4 py-2 rounded-xl bg-[#C85A32] hover:bg-[#b04a25] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{isAddingUser ? 'Close Form' : 'Authorize New Email'}</span>
-          </button>
-        )}
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          {onRefreshUsers && (
+            <button
+              type="button"
+              disabled={refreshingUsers}
+              onClick={async () => {
+                setRefreshingUsers(true);
+                try {
+                  await onRefreshUsers();
+                  showToast('User directory refreshed from database.', 'refresh-cw');
+                } finally {
+                  setRefreshingUsers(false);
+                }
+              }}
+              className="p-2 rounded-xl border border-[#e7e0d8] hover:bg-[#FAF9F6] text-slate-600 cursor-pointer"
+              title="Refresh users from Supabase"
+            >
+              <RefreshCw className={`w-4 h-4 ${refreshingUsers ? 'animate-spin' : ''}`} />
+            </button>
+          )}
+          {isMasterAdmin && (
+            <button
+              type="button"
+              onClick={() => setIsAddingUser((v) => !v)}
+              className="px-4 py-2 rounded-xl bg-[#C85A32] hover:bg-[#b04a25] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{isAddingUser ? 'Close Form' : 'Authorize New Email'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Pre-Authorize New Email Drawer */}
@@ -223,18 +248,18 @@ export const AdminPermissionsSection: React.FC<AdminPermissionsSectionProps> = (
       {/* Filters & Search */}
       <div className="flex flex-col lg:flex-row gap-3 items-center justify-between">
         <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
-          <div className="flex items-center gap-1 bg-[#FAF9F6] border border-[#e7e0d8] p-1 rounded-2xl text-xs font-bold">
+          <div className="flex flex-wrap items-center gap-1 bg-[#FAF9F6] border border-[#e7e0d8] p-1 rounded-2xl text-xs font-bold">
             <span className="text-[10px] text-slate-400 px-2 uppercase font-black">Role:</span>
-            {(['all', 'admin', 'maker', 'customer'] as const).map((r) => (
+            {(['all', 'master_admin', 'admin', 'maker', 'customer'] as const).map((r) => (
               <button
                 key={r}
                 type="button"
                 onClick={() => setRoleFilter(r)}
-                className={`px-3 py-1 rounded-xl capitalize transition cursor-pointer ${
+                className={`px-3 py-1 rounded-xl transition cursor-pointer ${
                   roleFilter === r ? 'bg-[#C85A32] text-white shadow-xs' : 'text-slate-600'
                 }`}
               >
-                {r}
+                {r === 'master_admin' ? 'Master' : r === 'admin' ? 'Co-Admin' : r.charAt(0).toUpperCase() + r.slice(1)}
               </button>
             ))}
           </div>
@@ -271,11 +296,17 @@ export const AdminPermissionsSection: React.FC<AdminPermissionsSectionProps> = (
       {/* User Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {filteredUsers.map((u) => {
-          const isTargetMaster =
-            u.email.toLowerCase() === 'ssumollah@gmail.com' || u.role === 'master_admin';
+          const isPrimaryOwner = u.email.toLowerCase() === 'ssumollah@gmail.com';
+          const isTargetMaster = isPrimaryOwner || u.role === 'master_admin';
           const isTargetAdmin = u.role === 'admin';
           const isTargetMaker = u.role === 'maker';
           const userStat = u.status || 'approved';
+          const draftRole = roleDrafts[u.id] || u.role;
+          const isRoleBusy = applyingRoleId === u.id;
+          const isStatusBusy = updatingStatusId === u.id;
+          const enabledPermCount = isTargetAdmin
+            ? Object.values(u.adminPermissions || DEFAULT_ADMIN_PERMISSIONS_CLIENT).filter(Boolean).length
+            : 0;
 
           return (
             <div
@@ -297,7 +328,7 @@ export const AdminPermissionsSection: React.FC<AdminPermissionsSectionProps> = (
                           : 'bg-emerald-100 text-emerald-800'
                       }`}
                     >
-                      {isTargetMaster ? 'Master Admin' : u.role}
+                      {isTargetMaster ? 'Master Admin' : isTargetAdmin ? 'Co-Admin' : u.role}
                     </span>
                     <span
                       className={`text-[10px] font-black px-2 py-0.5 rounded-full uppercase ${
@@ -310,14 +341,24 @@ export const AdminPermissionsSection: React.FC<AdminPermissionsSectionProps> = (
                     >
                       {userStat}
                     </span>
+                    {u.isActive === false && (
+                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full uppercase bg-rose-100 text-rose-800">
+                        Suspended
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs font-mono mt-1 text-slate-500">
-                    {isTargetMaster ? 'Master Admin (Protected Email)' : maskEmail(u.email)}
+                    {isPrimaryOwner ? 'Master Admin (Protected Email)' : maskEmail(u.email)}
                   </p>
                   {u.school && <p className="text-xs text-slate-600 mt-1">{u.school}</p>}
+                  {isTargetAdmin && (
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Co-Admin Sections Enabled: <strong>{enabledPermCount} / {ALL_ADMIN_PERMISSION_META.length}</strong>
+                    </p>
+                  )}
                 </div>
 
-                {!isTargetMaster && isMasterAdmin && (
+                {!isPrimaryOwner && isMasterAdmin && (
                   <button
                     type="button"
                     disabled={deletingUserId === u.id}
@@ -334,16 +375,17 @@ export const AdminPermissionsSection: React.FC<AdminPermissionsSectionProps> = (
                 )}
               </div>
 
-              {isTargetMaster ? (
+              {isPrimaryOwner ? (
                 <div className="flex items-center gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold">
                   <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>Master Admin · All 19 Sections Permanently Enabled</span>
+                  <span>Primary Platform Owner · All 19 Sections Permanently Enabled</span>
                 </div>
               ) : isMasterAdmin ? (
                 <div className="pt-2 border-t border-[#e7e0d8] space-y-2.5 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
                     <select
-                      value={roleDrafts[u.id] || u.role}
+                      value={draftRole}
+                      disabled={isRoleBusy || isStatusBusy}
                       onChange={(e) =>
                         setRoleDrafts((prev) => ({ ...prev, [u.id]: e.target.value as UserRole }))
                       }
@@ -352,41 +394,54 @@ export const AdminPermissionsSection: React.FC<AdminPermissionsSectionProps> = (
                       <option value="customer">Customer</option>
                       <option value="maker">Maker</option>
                       <option value="admin">Admin (Co-Admin)</option>
+                      <option value="master_admin">Master Admin</option>
                     </select>
                     <button
                       type="button"
-                      disabled={!roleDrafts[u.id] || roleDrafts[u.id] === u.role}
+                      disabled={!roleDrafts[u.id] || roleDrafts[u.id] === u.role || isRoleBusy || isStatusBusy}
                       onClick={async () => {
-                        const targetRole = roleDrafts[u.id] || u.role;
-                        await onPromoteUserRole(u.id, targetRole, 'approved');
-                        setRoleDrafts((prev) => {
-                          const c = { ...prev };
-                          delete c[u.id];
-                          return c;
-                        });
+                        const targetRole = roleDrafts[u.id];
+                        if (!targetRole || targetRole === u.role) return;
+                        setApplyingRoleId(u.id);
+                        try {
+                          const targetStatus: UserStatus = userStat === 'rejected' ? 'approved' : userStat;
+                          await onPromoteUserRole(u.id, targetRole, targetStatus);
+                          setRoleDrafts((prev) => {
+                            const c = { ...prev };
+                            delete c[u.id];
+                            return c;
+                          });
+                        } catch {
+                          // Toast handled by parent handler; keep draft selected so user sees error state
+                        } finally {
+                          setApplyingRoleId(null);
+                        }
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-[#C85A32] hover:bg-[#b04a25] disabled:opacity-40 text-white font-bold cursor-pointer"
+                      className="px-3 py-1.5 rounded-xl bg-[#C85A32] hover:bg-[#b04a25] disabled:opacity-40 text-white font-bold cursor-pointer inline-flex items-center gap-1"
                     >
-                      Apply Role
+                      {isRoleBusy && <RefreshCw className="w-3 h-3 animate-spin" />}
+                      <span>{isRoleBusy ? 'Saving...' : 'Apply Role'}</span>
                     </button>
 
                     <select
                       value={userStat}
+                      disabled={isRoleBusy || isStatusBusy}
                       onChange={async (e) => {
                         const nextStat = e.target.value as UserStatus;
+                        setUpdatingStatusId(u.id);
                         try {
-                          await updateUserStatus(u.id, nextStat, u.email);
                           await onGrantUserStatus(u.id, nextStat);
-                          showToast(`Status updated to ${nextStat}.`, 'check-circle');
-                        } catch (err: any) {
-                          showToast(err.message || 'Failed to update status.', 'alert-circle');
+                        } catch {
+                          // Error toast shown by onGrantUserStatus
+                        } finally {
+                          setUpdatingStatusId(null);
                         }
                       }}
-                      className="text-xs font-bold px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white"
+                      className="text-xs font-bold px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white disabled:opacity-50"
                     >
                       <option value="approved">Approved</option>
                       <option value="pending">Pending</option>
-                      <option value="rejected">Rejected</option>
+                      <option value="rejected">Rejected / Suspended</option>
                     </select>
 
                     {isTargetAdmin && (
@@ -473,7 +528,7 @@ export const AdminPermissionsSection: React.FC<AdminPermissionsSectionProps> = (
                 type="button"
                 disabled={savingPerms}
                 onClick={handleSavePermissions}
-                className="px-5 py-2 rounded-xl bg-[#C85A32] hover:bg-[#b04a25] text-white text-xs font-bold cursor-pointer"
+                className="px-5 py-2 rounded-xl bg-[#C85A32] hover:bg-[#b04a25] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
               >
                 {savingPerms ? 'Saving...' : 'Save Permissions'}
               </button>

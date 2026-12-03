@@ -1,5 +1,15 @@
 import { createClient } from '@supabase/supabase-js';
-import { HeroContent, Product, Order, UserRole, UserStatus, CollectionItem, ContactInquiry } from '../types';
+import {
+  HeroContent,
+  Product,
+  Order,
+  UserRole,
+  UserStatus,
+  CollectionItem,
+  ContactInquiry,
+  MakerApplicationRecord,
+  MakerApplicationStatus,
+} from '../types';
 import { PRODUCTS } from '../data';
 
 const SUPABASE_URL =
@@ -27,7 +37,9 @@ export interface UserProfile {
   avatar_url?: string;
   role: UserRole;
   status: UserStatus;
+  isActive?: boolean;
   school?: string;
+  phone?: string;
   grade_class?: string;
   bio?: string;
   payout_upi?: string;
@@ -101,6 +113,34 @@ export async function signOutUser() {
   if (error) throw error;
 }
 
+function normalizeProfileRow(raw: any): UserProfile {
+  const cleanEmail = String(raw?.email || '').trim().toLowerCase();
+  const isMaster = cleanEmail === 'ssumollah@gmail.com' || String(raw?.role || '').toLowerCase() === 'master_admin';
+  const role: UserRole = isMaster ? 'master_admin' : ((raw?.role || 'customer') as UserRole);
+  const status: UserStatus = isMaster ? 'approved' : ((raw?.status || 'approved') as UserStatus);
+  const isActive = isMaster ? true : raw?.isActive !== undefined ? Boolean(raw.isActive) : raw?.is_active !== false && status === 'approved';
+  return {
+    id: String(raw?.id || ''),
+    email: raw?.email || '',
+    full_name: raw?.full_name || raw?.name || (cleanEmail ? cleanEmail.split('@')[0] : 'Artisan User'),
+    name: raw?.name || raw?.full_name || (cleanEmail ? cleanEmail.split('@')[0] : 'Artisan User'),
+    avatar_url: raw?.avatar_url || '',
+    role,
+    status,
+    isActive,
+    school: raw?.school || (isMaster ? 'ArtisansKart Platform Headquarters' : ''),
+    phone: raw?.phone || '',
+    bio: raw?.bio || '',
+    payout_upi: raw?.payout_upi || '',
+    adminPermissions: raw?.adminPermissions || raw?.admin_permissions || undefined,
+    studioLogoUrl: raw?.studioLogoUrl || raw?.studio_logo_url || '',
+    craftSpecialty: raw?.craftSpecialty || raw?.craft_specialty || '',
+    hidePhoto: Boolean(raw?.hidePhoto ?? raw?.hide_photo),
+    isAuthorizedPreLogin: Boolean(raw?.isAuthorizedPreLogin),
+    created_at: raw?.created_at || raw?.updated_at || new Date().toISOString(),
+  };
+}
+
 export async function getProfile(userId: string): Promise<UserProfile | null> {
   try {
     const { data, error } = await supabase
@@ -109,54 +149,35 @@ export async function getProfile(userId: string): Promise<UserProfile | null> {
       .eq('id', userId)
       .maybeSingle();
 
-    if (error) {
-      console.warn('Could not fetch Supabase profile:', error.message);
+    if (error || !data) {
       return null;
     }
-    if (data) {
-      const isMaster = (data.email || '').trim().toLowerCase() === 'ssumollah@gmail.com';
-      if (isMaster) {
-        data.role = 'master_admin';
-        data.status = 'approved';
-        data.school = data.school || 'ArtisansKart Platform Headquarters';
-        (async () => {
-          try {
-            const { data: updatedData, error: updateError } = await supabase
-              .from('profiles')
-              .update({
-                role: 'admin',
-                school: 'ArtisansKart Platform Headquarters',
-                updated_at: new Date().toISOString(),
-              })
-              .eq('id', userId)
-              .select();
-
-            if (updateError) {
-              console.warn('[Supabase Profile Update Error]:', updateError.message);
-            } else if (!updatedData || updatedData.length === 0) {
-              console.warn('[Supabase Profile RLS Notice]: Update returned 0 rows. Check RLS UPDATE policy on public.profiles.');
-            }
-          } catch (e) {}
-        })();
-      }
-    }
-    return data as UserProfile;
-  } catch (err) {
+    return normalizeProfileRow(data);
+  } catch {
     return null;
   }
 }
 
-// Upsert default profile on auth creation
-// Rules:
-// 1. Master Admin ssumollah@gmail.com -> automatically receives 'master_admin' (or 'admin' if enum not yet migrated) & 'approved'.
-// 2. Existing profile role is NEVER silently overwritten with 'customer' if already maker/admin/master_admin.
-// 3. Pre-authorized emails stored by the Master Author are honored when the user logs in for the first time.
-// Upsert default profile on auth creation
-// Rules:
-// 1. Master Admin ssumollah@gmail.com -> automatically receives 'master_admin' & 'approved'.
-// 2. Pre-authorized emails stored in Supabase are granted their intended role ('maker' or 'admin').
-// 3. Existing profile role is NEVER silently downgraded if already maker/admin/master_admin.
-// 4. Normal users default to customer.
+export async function fetchMySessionProfile(): Promise<UserProfile | null> {
+  try {
+    const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+    if (!session?.access_token) return null;
+
+    const res = await fetch('/api/auth/session-profile', {
+      headers: { Authorization: `Bearer ${session.access_token}` },
+      cache: 'no-store',
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (json.success && json.profile) {
+        return normalizeProfileRow(json.profile);
+      }
+    }
+  } catch {}
+  return null;
+}
+
+// Sync user profile through authenticated server endpoint (authoritative roles, status, isActive, permissions)
 export async function ensureUserProfile(
   userId: string,
   email: string,
@@ -166,78 +187,47 @@ export async function ensureUserProfile(
   const cleanEmail = email.trim().toLowerCase();
   const isMaster = cleanEmail === 'ssumollah@gmail.com';
 
-  // 1. First try syncing through server backend with Service Role Key (bypasses RLS)
   try {
-    const res = await fetch('/api/auth/sync-profile', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, email: cleanEmail, fullName, avatarUrl }),
-    });
+    const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (session?.access_token) {
+      headers['Authorization'] = `Bearer ${session.access_token}`;
+    }
 
-    if (res.ok) {
-      const data = await res.json();
-      if (data.success && data.profile) {
-        return {
-          id: data.profile.id,
-          email: data.profile.email,
-          full_name: data.profile.full_name || fullName || (isMaster ? 'Master Author' : cleanEmail.split('@')[0]),
-          avatar_url: data.profile.avatar_url || avatarUrl || '',
-          role: isMaster ? 'master_admin' : (data.profile.role || 'customer'),
-          status: 'approved',
-          school: data.profile.school || (isMaster ? 'ArtisansKart Platform Headquarters' : ''),
-          created_at: data.profile.created_at || new Date().toISOString(),
-        };
+    if (session?.access_token) {
+      const res = await fetch('/api/auth/sync-profile', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ fullName, avatarUrl }),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && data.profile) {
+          return normalizeProfileRow(data.profile);
+        }
       }
     }
   } catch (err) {
     console.warn('Backend /api/auth/sync-profile notice:', err);
   }
 
-  // 2. Direct Supabase fallback
-  let existingProfile: UserProfile | null = null;
-  try {
-    const { data: existingData } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', userId)
-      .maybeSingle();
+  // Fallback read of existing profile only (never mutate role/status client-side)
+  const existingProfile = await getProfile(userId);
+  if (existingProfile) {
+    return existingProfile;
+  }
 
-    if (existingData) {
-      existingProfile = existingData as UserProfile;
-    }
-  } catch (e) {}
-
-  let assignedRole: UserRole = isMaster
-    ? 'master_admin'
-    : (existingProfile?.role && existingProfile.role !== 'customer' ? existingProfile.role : 'customer');
-
-  const newProfile: UserProfile = {
+  return normalizeProfileRow({
     id: userId,
     email: cleanEmail,
-    full_name: fullName || existingProfile?.full_name || (isMaster ? 'Master Author' : cleanEmail.split('@')[0]),
-    avatar_url: avatarUrl || existingProfile?.avatar_url || '',
-    role: assignedRole,
+    full_name: fullName || (isMaster ? 'Master Author' : cleanEmail.split('@')[0]),
+    avatar_url: avatarUrl || '',
+    role: isMaster ? 'master_admin' : 'customer',
     status: 'approved',
-    school: existingProfile?.school || (isMaster ? 'ArtisansKart Platform Headquarters' : ''),
-    created_at: existingProfile?.created_at || new Date().toISOString(),
-  };
-
-  try {
-    const dbRole = assignedRole === 'master_admin' ? 'admin' : assignedRole;
-    await supabase
-      .from('profiles')
-      .upsert({
-        id: userId,
-        email: cleanEmail,
-        full_name: newProfile.full_name,
-        avatar_url: newProfile.avatar_url,
-        role: dbRole,
-        school: newProfile.school,
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'id' });
-  } catch (err) {}
-
-  return newProfile;
+    isActive: true,
+    school: isMaster ? 'ArtisansKart Platform Headquarters' : '',
+  });
 }
 
 // -------------------------------------------------------------
@@ -245,155 +235,61 @@ export async function ensureUserProfile(
 // -------------------------------------------------------------
 export async function fetchAllProfiles(): Promise<UserProfile[]> {
   try {
-    const { data: { session } } = await supabase.auth.getSession();
-    const callerEmail = session?.user?.email || 'ssumollah@gmail.com';
-    const headers: Record<string, string> = {
-      'x-admin-email': callerEmail,
-    };
-    if (session?.access_token) {
-      headers['Authorization'] = `Bearer ${session.access_token}`;
+    const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+    if (!session?.access_token) {
+      return [];
     }
 
-    const res = await fetch('/api/admin/users', { headers });
+    const res = await fetch('/api/admin/users', {
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      cache: 'no-store',
+    });
+
+    if (res.status === 401 || res.status === 403) {
+      return [];
+    }
+
     if (res.ok) {
       const json = await res.json();
       if (json.users && Array.isArray(json.users)) {
-        return json.users.map((u: any) => ({
-          id: u.id,
-          email: u.email,
-          full_name: u.full_name || u.name || (u.email ? u.email.split('@')[0] : 'User'),
-          avatar_url: u.avatar_url || '',
-          role: (u.email || '').trim().toLowerCase() === 'ssumollah@gmail.com' ? 'master_admin' : (u.role || 'customer'),
-          status: u.status || 'approved',
-          school: u.school || '',
-          adminPermissions: u.adminPermissions || u.admin_permissions,
-          isAuthorizedPreLogin: u.isAuthorizedPreLogin,
-          created_at: u.created_at || u.updated_at || new Date().toISOString(),
-        })) as UserProfile[];
+        return json.users.map((u: any) => normalizeProfileRow(u));
       }
     }
   } catch (e) {
     console.warn('API fetchAllProfiles notice:', e);
   }
 
-  try {
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('*')
-      .order('created_at', { ascending: false });
-
-    if (error) throw error;
-    const list = data || [];
-    return list.map((p) => {
-      const isMaster = (p.email || '').trim().toLowerCase() === 'ssumollah@gmail.com';
-      return {
-        ...p,
-        role: isMaster ? ('master_admin' as const) : (p.role || 'customer'),
-        status: 'approved' as const,
-        school: p.school || (isMaster ? 'ArtisansKart Platform Headquarters' : ''),
-      };
-    });
-  } catch (err) {
-    console.warn('Direct profiles fetch error:', err);
-    return [];
-  }
+  return [];
 }
 
 // -------------------------------------------------------------
 // Approved Makers Directory for Product Assignment
-// Excludes admin roles and master admin (ssumollah@gmail.com)
 // -------------------------------------------------------------
 export async function fetchApprovedMakers(): Promise<UserProfile[]> {
   try {
-    const { data: { session } } = await supabase.auth.getSession();
-    const callerEmail = session?.user?.email || 'ssumollah@gmail.com';
-    const headers: Record<string, string> = {
-      'x-admin-email': callerEmail,
-    };
-    if (session?.access_token) {
-      headers['Authorization'] = `Bearer ${session.access_token}`;
+    const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+    if (!session?.access_token) {
+      return [];
     }
 
-    const res = await fetch('/api/admin/makers', { headers });
+    const res = await fetch('/api/admin/makers', {
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      cache: 'no-store',
+    });
     if (res.ok) {
       const json = await res.json();
       if (json.makers && Array.isArray(json.makers)) {
-        return json.makers.map((u: any) => ({
-          id: u.id,
-          email: u.email,
-          full_name: u.full_name || u.name || (u.email ? u.email.split('@')[0] : 'Maker'),
-          avatar_url: u.avatar_url || '',
-          role: (u.role || 'maker') as any,
-          status: u.status || 'approved',
-          school: u.school || 'Independent Studio Guild',
-          isAuthorizedPreLogin: Boolean(u.isAuthorizedPreLogin),
-          created_at: u.created_at || new Date().toISOString(),
-        })) as UserProfile[];
+        return json.makers.map((u: any) => normalizeProfileRow(u));
       }
     }
   } catch (e) {
     console.warn('API /api/admin/makers notice:', e);
   }
-
-  // Direct Supabase query fallback combining profiles and authorized_emails
-  try {
-    const { data: profData } = await supabase
-      .from('profiles')
-      .select('*')
-      .order('full_name', { ascending: true });
-
-    const { data: authData } = await supabase
-      .from('authorized_emails')
-      .select('*');
-
-    const combined: UserProfile[] = [];
-    const seenEmails = new Set<string>();
-
-    if (profData && Array.isArray(profData)) {
-      for (const p of profData) {
-        const email = String(p.email || '').trim().toLowerCase();
-        if (email && !seenEmails.has(email)) {
-          combined.push({
-            id: p.id,
-            email: p.email,
-            full_name: p.full_name || p.name || (p.email ? p.email.split('@')[0] : 'Maker'),
-            avatar_url: p.avatar_url || '',
-            role: (p.role || 'maker') as any,
-            status: p.status || 'approved',
-            school: p.school || 'Independent Studio Guild',
-            isAuthorizedPreLogin: false,
-            created_at: p.created_at || new Date().toISOString(),
-          });
-          seenEmails.add(email);
-        }
-      }
-    }
-
-    if (authData && Array.isArray(authData)) {
-      for (const a of authData) {
-        const email = String(a.email || '').trim().toLowerCase();
-        if (email && !seenEmails.has(email)) {
-          combined.push({
-            id: a.id || `auth_${a.email}`,
-            email: a.email,
-            full_name: a.name || (a.email ? a.email.split('@')[0] : 'Maker'),
-            avatar_url: '',
-            role: (a.role || 'maker') as any,
-            status: 'approved',
-            school: a.studio_name || a.school || 'Independent Studio Guild',
-            isAuthorizedPreLogin: true,
-            created_at: a.created_at || new Date().toISOString(),
-          });
-          seenEmails.add(email);
-        }
-      }
-    }
-
-    return combined;
-  } catch (err) {
-    console.warn('Fallback fetchApprovedMakers error:', err);
-    return [];
-  }
+  return [];
 }
 
 export async function authorizeNewEmail(payload: {
@@ -538,23 +434,7 @@ export async function updateUserRoleAndStatus(
 }
 
 // Maker Applications Management
-export interface MakerApplicationItem {
-  id: string;
-  user_id: string;
-  applicant_name?: string;
-  applicant_email: string;
-  phone?: string;
-  studio_name?: string;
-  school?: string;
-  craft_type?: string;
-  category?: string;
-  message?: string;
-  description?: string;
-  photos?: string[];
-  status: 'pending' | 'approved' | 'rejected';
-  created_at: string;
-  reviewed_at?: string;
-}
+export type MakerApplicationItem = MakerApplicationRecord;
 
 export async function submitMakerApplication(payload: {
   user_id?: string;
@@ -575,9 +455,13 @@ export async function submitMakerApplication(payload: {
   description?: string;
   photos?: string[];
   hidePhoto?: boolean;
-}) {
+}): Promise<MakerApplicationRecord> {
+  const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+  if (!session?.access_token) {
+    throw new Error('Please sign in before submitting your Maker application.');
+  }
+
   const normalizedPayload: Record<string, any> = {
-    user_id: payload.user_id || payload.applicant_id,
     full_name: payload.full_name || payload.applicant_name,
     email: payload.email || payload.applicant_email,
     phone: payload.phone || payload.applicant_phone || '',
@@ -592,7 +476,10 @@ export async function submitMakerApplication(payload: {
 
   const res = await fetch('/api/maker-applications/submit', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${session.access_token}`,
+    },
     body: JSON.stringify(normalizedPayload),
   });
 
@@ -602,55 +489,88 @@ export async function submitMakerApplication(payload: {
     throw new Error(data.error || 'Failed to submit maker application.');
   }
 
-  return data.application;
+  return data.application as MakerApplicationRecord;
 }
 
-export async function fetchAllMakerApplications(): Promise<MakerApplicationItem[]> {
-  try {
-    const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-    const headers: Record<string, string> = {};
-    if (session?.access_token) {
-      headers['Authorization'] = `Bearer ${session.access_token}`;
-    }
-    const res = await fetch('/api/maker-applications', { headers });
-    if (res.ok) {
-      const data = await res.json();
-      if (data.applications && Array.isArray(data.applications)) {
-        return data.applications;
-      }
-    }
-  } catch (e) {
-    console.warn('API fetchAllMakerApplications notice:', e);
+export async function submitMakerAdditionalInfo(payload: {
+  id: string;
+  additionalInfoResponse: string;
+  phone?: string;
+  studioName?: string;
+  photos?: string[];
+}): Promise<MakerApplicationRecord> {
+  const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+  if (!session?.access_token) {
+    throw new Error('Please sign in to submit additional application details.');
   }
 
-  try {
-    const { data, error } = await supabase
-      .from('maker_applications')
-      .select('*')
-      .order('created_at', { ascending: false });
+  const res = await fetch('/api/maker-applications/submit-info', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${session.access_token}`,
+    },
+    body: JSON.stringify(payload),
+  });
 
-    if (!error && data) return data;
-  } catch (err) {
-    console.warn('Supabase maker_applications fetch notice:', err);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to submit additional details.');
   }
-  return [];
+  return data.application as MakerApplicationRecord;
+}
+
+export async function fetchAllMakerApplications(options?: { mine?: boolean }): Promise<MakerApplicationRecord[]> {
+  const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+  if (!session?.access_token) {
+    return [];
+  }
+
+  const qs = options?.mine ? '?mine=1' : '';
+  const res = await fetch(`/api/maker-applications${qs}`, {
+    headers: {
+      Authorization: `Bearer ${session.access_token}`,
+    },
+    cache: 'no-store',
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to load maker applications.');
+  }
+
+  return Array.isArray(data.applications) ? (data.applications as MakerApplicationRecord[]) : [];
 }
 
 export async function reviewMakerApplication(
   appId: string,
   targetUserId: string,
-  newStatus: 'approved' | 'rejected'
+  newStatus: MakerApplicationStatus,
+  options?: {
+    reviewNotes?: string;
+    rejectionReason?: string;
+    requestedInfo?: string;
+  }
 ) {
   const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (session?.access_token) {
-    headers['Authorization'] = `Bearer ${session.access_token}`;
+  if (!session?.access_token) {
+    throw new Error('Admin authentication session required to review applications.');
   }
 
   const res = await fetch('/api/maker-applications/update-status', {
     method: 'POST',
-    headers,
-    body: JSON.stringify({ id: appId, user_id: targetUserId, status: newStatus }),
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${session.access_token}`,
+    },
+    body: JSON.stringify({
+      id: appId,
+      user_id: targetUserId,
+      status: newStatus,
+      reviewNotes: options?.reviewNotes,
+      rejectionReason: options?.rejectionReason,
+      requestedInfo: options?.requestedInfo,
+    }),
   });
 
   const data = await res.json().catch(() => ({}));

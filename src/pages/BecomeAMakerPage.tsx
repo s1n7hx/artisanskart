@@ -1,9 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
-import { supabase, submitMakerApplication } from '../services/supabase';
+import {
+  fetchAllMakerApplications,
+  submitMakerAdditionalInfo,
+  submitMakerApplication,
+} from '../services/supabase';
 import { MultiImageUploader } from '../components/MultiImageUploader';
-import { maskEmail } from '../types';
+import { MakerApplicationRecord, maskEmail } from '../types';
 import { SEO } from '../components/SEO';
 import {
   Hammer,
@@ -12,7 +16,6 @@ import {
   Mail,
   User,
   Palette,
-  MessageSquare,
   AlertCircle,
   CheckCircle2,
   Clock,
@@ -23,6 +26,9 @@ import {
   Send,
   Image as ImageIcon,
   EyeOff,
+  FileQuestion,
+  ShieldAlert,
+  RotateCcw,
 } from 'lucide-react';
 
 const CRAFT_CATEGORIES = [
@@ -39,15 +45,22 @@ const CRAFT_CATEGORIES = [
 
 export const BecomeAMakerPage: React.FC = () => {
   const navigate = useNavigate();
-  const { currentUser, userRole, showToast, makerEarningPercent } = useApp();
+  const { currentUser, userRole, userStatus, showToast, makerEarningPercent } = useApp();
 
-  const [existingApplication, setExistingApplication] = useState<any>(null);
+  const [existingApplication, setExistingApplication] = useState<MakerApplicationRecord | null>(null);
   const [loadingApp, setLoadingApp] = useState(false);
+  const [allowReapply, setAllowReapply] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Form fields
+  // Follow-up info response state
+  const [infoResponseText, setInfoResponseText] = useState('');
+  const [infoPhone, setInfoPhone] = useState('');
+  const [infoExtraPhotos, setInfoExtraPhotos] = useState<string[]>([]);
+  const [submittingInfo, setSubmittingInfo] = useState(false);
+
+  // New application form fields
   const [fullName, setFullName] = useState(currentUser?.name || '');
   const [email, setEmail] = useState(currentUser?.email || '');
   const [phone, setPhone] = useState('');
@@ -58,7 +71,6 @@ export const BecomeAMakerPage: React.FC = () => {
   const [primaryPhoto, setPrimaryPhoto] = useState<string>('');
   const [hidePhoto, setHidePhoto] = useState<boolean>(false);
 
-  // Sync user info if available
   useEffect(() => {
     if (currentUser?.name && !fullName) {
       setFullName(currentUser.name);
@@ -68,48 +80,26 @@ export const BecomeAMakerPage: React.FC = () => {
     }
   }, [currentUser]);
 
-  // Load existing application if user is logged in
-  useEffect(() => {
-    async function loadExistingApp() {
-      if (!currentUser?.id && !currentUser?.email) return;
-      setLoadingApp(true);
-      try {
-        const sessionRes = await supabase.auth.getSession().catch(() => null);
-        const token = sessionRes?.data?.session?.access_token;
-        const headers: Record<string, string> = {};
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-
-        const queryParam = currentUser?.id ? `userId=${currentUser.id}` : `email=${currentUser.email}`;
-        const res = await fetch(`/api/maker-applications?${queryParam}`, { headers });
-        if (res.ok) {
-          const json = await res.json();
-          if (json.applications && json.applications.length > 0) {
-            const pending = json.applications.find((a: any) => a.status === 'pending');
-            setExistingApplication(pending || json.applications[0]);
-            setLoadingApp(false);
-            return;
-          }
-        }
-      } catch (e) {}
-
-      try {
-        const { data, error } = await supabase
-          .from('maker_applications')
-          .select('*')
-          .or(`user_id.eq.${currentUser.id},applicant_email.eq.${currentUser.email}`)
-          .order('created_at', { ascending: false });
-
-        if (!error && data && data.length > 0) {
-          const pending = data.find((a) => a.status === 'pending');
-          setExistingApplication(pending || data[0]);
-        }
-      } catch (err: any) {
-        console.warn('Could not query maker_applications:', err.message);
-      } finally {
-        setLoadingApp(false);
+  const loadExistingApp = async () => {
+    if (!currentUser?.id && !currentUser?.email) return;
+    setLoadingApp(true);
+    try {
+      const apps = await fetchAllMakerApplications({ mine: true });
+      if (apps && apps.length > 0) {
+        const active = apps.find((a) =>
+          ['pending', 'under_review', 'additional_info_required'].includes(a.status)
+        );
+        setExistingApplication(active || apps[0]);
+        setAllowReapply(false);
       }
+    } catch (err: any) {
+      console.warn('Could not load maker applications:', err?.message);
+    } finally {
+      setLoadingApp(false);
     }
+  };
 
+  useEffect(() => {
     loadExistingApp();
   }, [currentUser?.id, currentUser?.email]);
 
@@ -139,7 +129,6 @@ export const BecomeAMakerPage: React.FC = () => {
       return;
     }
 
-    // Phone validation (minimum 10 digits for Indian or international numbers)
     const cleanedPhone = trimmedPhone.replace(/[\s\-\(\)\+]/g, '');
     if (!cleanedPhone || cleanedPhone.length < 10) {
       setErrorMsg('Please enter a valid 10-digit contact phone number.');
@@ -163,7 +152,7 @@ export const BecomeAMakerPage: React.FC = () => {
         phone: trimmedPhone,
         applicant_phone: trimmedPhone,
         craft_type: category,
-        category: category,
+        category,
         school: trimmedStudio || `${trimmedName}'s Studio`,
         studio_name: trimmedStudio || `${trimmedName}'s Studio`,
         message: trimmedMsg,
@@ -173,15 +162,9 @@ export const BecomeAMakerPage: React.FC = () => {
       };
 
       const appResult = await submitMakerApplication(payload);
-
-      const appData = appResult || {
-        ...payload,
-        status: 'pending',
-        created_at: new Date().toISOString(),
-      };
-
-      setExistingApplication(appData);
-      setSuccessMsg('Your application has been received and forwarded to the Master Admin for review!');
+      setExistingApplication(appResult);
+      setAllowReapply(false);
+      setSuccessMsg('Your application has been saved and queued for admin verification!');
       showToast('Maker application submitted!', 'sparkles');
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to submit application. Please try again.');
@@ -189,6 +172,51 @@ export const BecomeAMakerPage: React.FC = () => {
       setSubmitting(false);
     }
   };
+
+  const handleFollowUpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!existingApplication) return;
+    setErrorMsg(null);
+    const cleanText = infoResponseText.trim();
+    if (!cleanText || cleanText.length < 10) {
+      setErrorMsg('Please provide at least 10 characters explaining your response.');
+      return;
+    }
+
+    setSubmittingInfo(true);
+    try {
+      const updated = await submitMakerAdditionalInfo({
+        id: existingApplication.id,
+        additionalInfoResponse: cleanText,
+        phone: infoPhone.trim() || undefined,
+        photos: infoExtraPhotos.length > 0 ? infoExtraPhotos : undefined,
+      });
+      setExistingApplication(updated);
+      setInfoResponseText('');
+      setInfoExtraPhotos([]);
+      showToast('Additional details submitted! Application is back under review.', 'check-circle-2');
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to submit additional details.');
+    } finally {
+      setSubmittingInfo(false);
+    }
+  };
+
+  const isMakerSuspended =
+    userRole === 'maker' &&
+    (userStatus !== 'approved' || currentUser?.isActive === false);
+
+  const isApprovedActiveMaker =
+    userRole === 'maker' && userStatus === 'approved' && currentUser?.isActive !== false;
+
+  const isInActiveReview =
+    existingApplication &&
+    ['pending', 'under_review', 'additional_info_required'].includes(existingApplication.status);
+
+  const isRejectedView =
+    existingApplication &&
+    existingApplication.status === 'rejected' &&
+    !allowReapply;
 
   return (
     <div className="min-h-screen bg-[#FAF9F6] text-slate-800 py-12 px-4 sm:px-6 lg:px-8">
@@ -202,7 +230,6 @@ export const BecomeAMakerPage: React.FC = () => {
         ]}
       />
       <div className="max-w-3xl mx-auto space-y-8">
-        {/* Header Hero Section */}
         <div className="text-center space-y-3">
           <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#C85A32]/10 text-[#C85A32] text-xs font-bold">
             <Sparkles className="w-4 h-4" />
@@ -216,7 +243,6 @@ export const BecomeAMakerPage: React.FC = () => {
           </p>
         </div>
 
-        {/* Value Props */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="bg-white p-5 rounded-2xl border border-[#e7e0d8] shadow-xs space-y-2">
             <div className="w-8 h-8 rounded-xl bg-[#C85A32]/10 flex items-center justify-center text-[#C85A32]">
@@ -249,9 +275,7 @@ export const BecomeAMakerPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Dynamic State Handling */}
         {!currentUser ? (
-          /* State 1: User Not Logged In */
           <div className="bg-white rounded-3xl p-8 sm:p-10 border border-[#e7e0d8] shadow-sm text-center space-y-5">
             <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center mx-auto border border-amber-200">
               <Hammer className="w-7 h-7" />
@@ -270,8 +294,28 @@ export const BecomeAMakerPage: React.FC = () => {
               <ArrowRight className="w-4 h-4" />
             </Link>
           </div>
-        ) : userRole === 'maker' ? (
-          /* State 2: Already Approved Maker */
+        ) : isMakerSuspended ? (
+          <div className="bg-white rounded-3xl p-8 sm:p-10 border border-red-200 shadow-sm text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center mx-auto border border-red-200">
+              <ShieldAlert className="w-7 h-7" />
+            </div>
+            <div className="space-y-1">
+              <span className="px-3 py-1 rounded-full bg-red-100 text-red-800 text-[11px] font-extrabold uppercase">
+                Maker Account Suspended
+              </span>
+              <h2 className="text-xl font-bold text-slate-900">Your Studio Access is Paused</h2>
+              <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                Your Maker privileges are currently paused. Please reach out to our team if you need assistance reactivating your studio.
+              </p>
+            </div>
+            <Link
+              to="/contact"
+              className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#C85A32] hover:bg-[#b04a25] text-white font-bold text-xs shadow-sm transition"
+            >
+              Contact Support
+            </Link>
+          </div>
+        ) : isApprovedActiveMaker ? (
           <div className="bg-white rounded-3xl p-8 sm:p-10 border border-emerald-200 shadow-sm text-center space-y-4">
             <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto border border-emerald-200">
               <CheckCircle2 className="w-7 h-7" />
@@ -280,9 +324,9 @@ export const BecomeAMakerPage: React.FC = () => {
               <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold uppercase">
                 Active Artisan Maker
               </span>
-              <h2 className="text-xl font-bold text-slate-900">You are already an approved Maker!</h2>
+              <h2 className="text-xl font-bold text-slate-900">You are an Approved Maker!</h2>
               <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
-                Your maker workspace is active. You can list creations, accept incoming orders, manage dispatches, and check customer feedback directly.
+                Your maker workspace is active. You can accept incoming orders, manage dispatches, and check your earnings directly.
               </p>
             </div>
             <div className="pt-2">
@@ -296,49 +340,183 @@ export const BecomeAMakerPage: React.FC = () => {
               </Link>
             </div>
           </div>
-        ) : existingApplication && existingApplication.status === 'pending' ? (
-          /* State 3: Existing Pending Application */
-          <div className="bg-white rounded-3xl p-8 sm:p-10 border border-amber-200 shadow-sm space-y-6">
-            <div className="flex items-start gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 border border-amber-200">
-                <Clock className="w-6 h-6" />
-              </div>
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-lg font-bold text-slate-900">Application Under Review</h2>
-                  <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold uppercase">
-                    Status: Pending
-                  </span>
+        ) : loadingApp ? (
+          <div className="bg-white rounded-3xl p-10 border border-[#e7e0d8] text-center text-xs text-slate-500">
+            Checking your maker application status...
+          </div>
+        ) : isInActiveReview && existingApplication ? (
+          <div
+            className={`bg-white rounded-3xl p-8 sm:p-10 border shadow-sm space-y-6 ${
+              existingApplication.status === 'additional_info_required'
+                ? 'border-purple-200'
+                : existingApplication.status === 'under_review'
+                ? 'border-blue-200'
+                : 'border-amber-200'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-start gap-4">
+                <div
+                  className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 border ${
+                    existingApplication.status === 'additional_info_required'
+                      ? 'bg-purple-50 text-purple-700 border-purple-200'
+                      : existingApplication.status === 'under_review'
+                      ? 'bg-blue-50 text-blue-700 border-blue-200'
+                      : 'bg-amber-50 text-amber-600 border-amber-200'
+                  }`}
+                >
+                  {existingApplication.status === 'additional_info_required' ? (
+                    <FileQuestion className="w-6 h-6" />
+                  ) : (
+                    <Clock className="w-6 h-6" />
+                  )}
                 </div>
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  Your maker application was submitted on{' '}
-                  <strong>{new Date(existingApplication.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</strong> and is currently being evaluated by the ArtisansKart administrative team.
-                </p>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-lg font-bold text-slate-900">
+                      {existingApplication.status === 'additional_info_required'
+                        ? 'Additional Details Requested'
+                        : existingApplication.status === 'under_review'
+                        ? 'Application Actively Under Review'
+                        : 'Application Pending Review'}
+                    </h2>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                        existingApplication.status === 'additional_info_required'
+                          ? 'bg-purple-100 text-purple-800'
+                          : existingApplication.status === 'under_review'
+                          ? 'bg-blue-100 text-blue-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {existingApplication.status.replace(/_/g, ' ')}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Submitted on{' '}
+                    <strong>
+                      {new Date(existingApplication.created_at).toLocaleDateString('en-IN', {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                      })}
+                    </strong>
+                    .
+                  </p>
+                </div>
               </div>
+
+              <button
+                type="button"
+                onClick={loadExistingApp}
+                className="p-2 rounded-xl border border-[#e7e0d8] text-slate-500 hover:text-slate-800 cursor-pointer"
+                title="Refresh application status"
+              >
+                <RotateCcw className="w-4 h-4" />
+              </button>
             </div>
+
+            {existingApplication.status === 'additional_info_required' && (
+              <div className="p-5 rounded-2xl bg-purple-50 border border-purple-200 space-y-4">
+                <div>
+                  <span className="text-[10px] font-black uppercase text-purple-700 block">
+                    Reviewer Request:
+                  </span>
+                  <p className="text-xs font-semibold text-purple-950 mt-1">
+                    {existingApplication.requested_info ||
+                      'Our review team requested additional information about your crafts.'}
+                  </p>
+                </div>
+
+                {errorMsg && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs">
+                    {errorMsg}
+                  </div>
+                )}
+
+                <form onSubmit={handleFollowUpSubmit} className="space-y-3 text-xs">
+                  <div>
+                    <label className="block font-bold text-slate-800 mb-1">
+                      Your Response / Additional Craft Details *
+                    </label>
+                    <textarea
+                      required
+                      rows={3}
+                      value={infoResponseText}
+                      onChange={(e) => setInfoResponseText(e.target.value)}
+                      placeholder="Reply to the reviewer's request with details about materials, studio workflow, or packaging..."
+                      className="w-full p-3 rounded-xl border border-purple-300 bg-white text-xs"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">
+                        Update Phone (Optional)
+                      </label>
+                      <input
+                        type="tel"
+                        value={infoPhone}
+                        onChange={(e) => setInfoPhone(e.target.value)}
+                        placeholder="+91 ..."
+                        className="w-full px-3 py-2 rounded-xl border border-purple-200 bg-white"
+                      />
+                    </div>
+                  </div>
+                  <MultiImageUploader
+                    images={infoExtraPhotos}
+                    primaryImage=""
+                    onChange={(imgs) => setInfoExtraPhotos(imgs)}
+                    maxImages={4}
+                    minImages={0}
+                    label="Add More Craft Photos (Optional)"
+                    helperText="Attach up to 4 additional photos if requested."
+                  />
+                  <button
+                    type="submit"
+                    disabled={submittingInfo}
+                    className="px-5 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{submittingInfo ? 'Submitting...' : 'Submit Requested Details'}</span>
+                  </button>
+                </form>
+              </div>
+            )}
 
             <div className="bg-[#FAF9F6] p-5 rounded-2xl border border-[#e7e0d8] space-y-2.5 text-xs">
               <div className="flex justify-between border-b border-[#e7e0d8] pb-2">
                 <span className="text-slate-500">Applicant Name:</span>
-                <span className="font-bold text-slate-800">{existingApplication.applicant_name || currentUser.name}</span>
+                <span className="font-bold text-slate-800">
+                  {existingApplication.applicant_name || currentUser.name}
+                </span>
               </div>
               <div className="flex justify-between border-b border-[#e7e0d8] pb-2">
                 <span className="text-slate-500">Email Address:</span>
-                <span className="font-bold text-slate-800">{maskEmail(existingApplication.applicant_email || currentUser.email)}</span>
+                <span className="font-bold text-slate-800">
+                  {maskEmail(existingApplication.applicant_email || currentUser.email)}
+                </span>
               </div>
               {(existingApplication.phone || existingApplication.applicant_phone) && (
                 <div className="flex justify-between border-b border-[#e7e0d8] pb-2">
                   <span className="text-slate-500">Contact Phone:</span>
-                  <span className="font-bold text-slate-800">{existingApplication.phone || existingApplication.applicant_phone}</span>
+                  <span className="font-bold text-slate-800">
+                    {existingApplication.phone || existingApplication.applicant_phone}
+                  </span>
                 </div>
               )}
               <div className="flex justify-between border-b border-[#e7e0d8] pb-2">
                 <span className="text-slate-500">Studio / Brand:</span>
-                <span className="font-bold text-slate-800">{existingApplication.school || existingApplication.studio_name || 'N/A'}</span>
+                <span className="font-bold text-slate-800">
+                  {existingApplication.school || existingApplication.studio_name || 'N/A'}
+                </span>
               </div>
               <div className="flex justify-between border-b border-[#e7e0d8] pb-2">
                 <span className="text-slate-500">Craft Category:</span>
-                <span className="font-bold text-[#C85A32]">{existingApplication.craft_type || existingApplication.category || existingApplication.grade_class}</span>
+                <span className="font-bold text-[#C85A32]">
+                  {existingApplication.craft_type ||
+                    existingApplication.category ||
+                    existingApplication.grade_class}
+                </span>
               </div>
               {(existingApplication.message || existingApplication.description) && (
                 <div className="pt-1">
@@ -349,36 +527,81 @@ export const BecomeAMakerPage: React.FC = () => {
                 </div>
               )}
 
-              {/* Uploaded Craft Photos Preview */}
-              {Array.isArray(existingApplication.photos) && existingApplication.photos.length > 0 && (
-                <div className="pt-2">
-                  <span className="text-slate-500 block mb-2 font-bold">Uploaded Craft Photos ({existingApplication.photos.length}):</span>
-                  <div className="flex flex-wrap gap-2.5">
-                    {existingApplication.photos.map((photoUrl: string, idx: number) => (
-                      <a
-                        key={idx}
-                        href={photoUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="w-16 h-16 rounded-xl overflow-hidden border border-slate-200 block hover:scale-105 transition"
-                      >
-                        <img src={photoUrl} alt={`Craft ${idx + 1}`} className="w-full h-full object-cover" />
-                      </a>
-                    ))}
+              {Array.isArray(existingApplication.photos) &&
+                existingApplication.photos.length > 0 && (
+                  <div className="pt-2">
+                    <span className="text-slate-500 block mb-2 font-bold">
+                      Uploaded Craft Photos ({existingApplication.photos.length}):
+                    </span>
+                    <div className="flex flex-wrap gap-2.5">
+                      {existingApplication.photos.map((photoUrl: string, idx: number) => (
+                        <a
+                          key={idx}
+                          href={photoUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="w-16 h-16 rounded-xl overflow-hidden border border-slate-200 block hover:scale-105 transition"
+                        >
+                          <img
+                            src={photoUrl}
+                            alt={`Craft ${idx + 1}`}
+                            className="w-full h-full object-cover"
+                          />
+                        </a>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
             </div>
 
             <div className="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-200 text-xs text-blue-900 flex items-center gap-2.5">
               <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" />
               <span>
-                Your role remains <strong>Customer</strong> while your application is under review. Once the Master Admin approves your application, your role will be updated to <strong>Maker</strong> and you will automatically gain access to <strong>/maker</strong>.
+                Your role stays <strong>Customer</strong> until verification completes. Once approved, your account automatically unlocks <strong>/maker</strong>.
               </span>
             </div>
           </div>
+        ) : isRejectedView && existingApplication ? (
+          <div className="bg-white rounded-3xl p-8 sm:p-10 border border-rose-200 shadow-sm space-y-5">
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 border border-rose-200">
+                <AlertCircle className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <span className="px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold uppercase">
+                  Application Not Approved
+                </span>
+                <h2 className="text-lg font-bold text-slate-900">
+                  Previous Maker Application Status
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Reviewed on{' '}
+                  {existingApplication.reviewed_at
+                    ? new Date(existingApplication.reviewed_at).toLocaleDateString('en-IN')
+                    : new Date(existingApplication.created_at).toLocaleDateString('en-IN')}
+                </p>
+              </div>
+            </div>
+
+            {existingApplication.rejection_reason && (
+              <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-900">
+                <span className="text-[10px] font-black uppercase text-rose-700 block">
+                  Reason Provided:
+                </span>
+                <p className="mt-1">{existingApplication.rejection_reason}</p>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setAllowReapply(true)}
+              className="px-5 py-3 rounded-full bg-[#C85A32] hover:bg-[#b04a25] text-white font-bold text-xs cursor-pointer inline-flex items-center gap-2"
+            >
+              <Hammer className="w-4 h-4" />
+              <span>Submit a New Maker Application</span>
+            </button>
+          </div>
         ) : (
-          /* State 4: Application Form */
           <div className="bg-white rounded-3xl p-6 sm:p-10 border border-[#e7e0d8] shadow-sm space-y-6">
             <div className="space-y-1">
               <h2 className="text-lg font-black text-slate-900 tracking-tight flex items-center gap-2">
@@ -390,7 +613,6 @@ export const BecomeAMakerPage: React.FC = () => {
               </p>
             </div>
 
-            {/* Notifications */}
             {errorMsg && (
               <div className="p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-start gap-2.5">
                 <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
@@ -406,7 +628,6 @@ export const BecomeAMakerPage: React.FC = () => {
             )}
 
             <form onSubmit={handleSubmit} className="space-y-5">
-              {/* Row 1: Full Name & Email */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
@@ -443,7 +664,6 @@ export const BecomeAMakerPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Row 2: Phone Number & Studio Name */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
@@ -482,7 +702,6 @@ export const BecomeAMakerPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Craft Category */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                   Primary Craft Category *
@@ -503,7 +722,6 @@ export const BecomeAMakerPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Craft Description & Statement */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                   Craft Description &amp; Artist Statement *
@@ -520,13 +738,16 @@ export const BecomeAMakerPage: React.FC = () => {
                 </div>
                 <div className="flex justify-between items-center text-[11px] text-slate-400 mt-1">
                   <span>Minimum 20 characters describing your craft.</span>
-                  <span className={message.trim().length >= 20 ? 'text-emerald-600 font-bold' : 'text-slate-400'}>
+                  <span
+                    className={
+                      message.trim().length >= 20 ? 'text-emerald-600 font-bold' : 'text-slate-400'
+                    }
+                  >
                     {message.trim().length} characters
                   </span>
                 </div>
               </div>
 
-              {/* Craft Photographs Uploader */}
               <div className="p-4 bg-[#FAF9F6] rounded-2xl border border-[#e7e0d8] space-y-3">
                 <div className="flex items-center gap-2">
                   <ImageIcon className="w-4 h-4 text-[#C85A32]" />
@@ -535,7 +756,7 @@ export const BecomeAMakerPage: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500">
-                  Upload photos of your handmade crafts or studio pieces to help the Master Admin quickly evaluate and approve your application.
+                  Upload photos of your handmade crafts or studio pieces to help our team verify and approve your studio.
                 </p>
 
                 <MultiImageUploader
@@ -552,7 +773,6 @@ export const BecomeAMakerPage: React.FC = () => {
                 />
               </div>
 
-              {/* Maker Photo Privacy Preference */}
               <label
                 htmlFor="hideMakerPhotoCheckbox"
                 className="flex items-start gap-3 p-4 rounded-2xl bg-[#FAF9F6] border border-[#e7e0d8] hover:border-[#C85A32]/50 transition cursor-pointer"
@@ -575,11 +795,10 @@ export const BecomeAMakerPage: React.FC = () => {
                 </div>
               </label>
 
-              {/* Notice */}
               <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 flex items-start gap-2">
                 <ShieldCheck className="w-4 h-4 text-[#C85A32] shrink-0 mt-0.5" />
                 <span>
-                  Submitting this application does not automatically grant Maker privileges. Your application will be sent to the Master Admin for review. Once approved, your account will be upgraded to <strong>Maker</strong>.
+                  Submitting this application does not automatically grant Maker privileges. Once reviewed and approved, your account will be upgraded to <strong>Maker</strong>.
                 </span>
               </div>
 

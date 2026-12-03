@@ -357,6 +357,55 @@ export interface AnimationSettings {
 
 export type UserRole = 'master_admin' | 'admin' | 'maker' | 'customer';
 export type UserStatus = 'approved' | 'pending' | 'rejected';
+export type MakerApplicationStatus =
+  | 'pending'
+  | 'under_review'
+  | 'approved'
+  | 'rejected'
+  | 'additional_info_required';
+
+export interface MakerApplicationHistoryEntry {
+  status: MakerApplicationStatus;
+  actorId?: string;
+  actorEmail?: string;
+  actorRole?: string;
+  note?: string;
+  rejectionReason?: string;
+  requestedInfo?: string;
+  timestamp: string;
+}
+
+export interface MakerApplicationRecord {
+  id: string;
+  user_id: string;
+  applicant_name?: string;
+  full_name?: string;
+  applicant_email: string;
+  email?: string;
+  phone?: string;
+  applicant_phone?: string;
+  studio_name?: string;
+  school?: string;
+  craft_type?: string;
+  category?: string;
+  grade_class?: string;
+  message?: string;
+  description?: string;
+  photos?: string[];
+  images?: string[];
+  status: MakerApplicationStatus;
+  reviewed_by?: string;
+  reviewer_id?: string;
+  reviewer_email?: string;
+  reviewed_at?: string;
+  review_notes?: string;
+  rejection_reason?: string;
+  requested_info?: string;
+  additional_info_response?: string;
+  history?: MakerApplicationHistoryEntry[];
+  created_at: string;
+  updated_at?: string;
+}
 
 export type AdminPermissionKey =
   | 'overview'
@@ -569,6 +618,10 @@ export interface AdminActivityLogItem {
   action: string;
   entityType: string;
   entityId?: string;
+  targetUserId?: string;
+  operationType?: string;
+  previousValue?: unknown;
+  newValue?: unknown;
   summary: string;
   metadata?: Record<string, any>;
   createdAt: string;

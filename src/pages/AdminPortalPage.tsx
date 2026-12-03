@@ -100,6 +100,7 @@ export const AdminPortalPage: React.FC = () => {
     orders,
     showToast,
     usersList,
+    refreshUsersList,
     grantUserStatus,
     promoteUserRole,
     addNewUserAccount,
@@ -181,8 +182,12 @@ export const AdminPortalPage: React.FC = () => {
     [orders, makerEarningPercent]
   );
 
-  if (!isMasterAdmin && ((userRole !== 'admin' && userRole !== 'master_admin') || userStatus !== 'approved')) {
-    if (userRole === 'admin' && userStatus !== 'approved') {
+  const hasActiveAdminAccess =
+    isMasterAdmin ||
+    (userRole === 'admin' && userStatus === 'approved' && currentUser?.isActive !== false);
+
+  if (!hasActiveAdminAccess) {
+    if (userRole === 'admin' && userStatus === 'pending') {
       navigate('/pending-approval');
       return null;
     }
@@ -346,7 +351,8 @@ export const AdminPortalPage: React.FC = () => {
           <MakerApplicationsSection
             usersList={usersList}
             makerEarningPercent={makerEarningPercent}
-            onPromoteUserRole={promoteUserRole}
+            onRefreshUsers={refreshUsersList}
+            onRefreshMakers={() => refreshCatalogAndMakers(true)}
             onNavigateToMakers={() => handleSelectSection('makers')}
             showToast={showToast}
           />
@@ -420,6 +426,7 @@ export const AdminPortalPage: React.FC = () => {
             onGrantUserStatus={grantUserStatus}
             onPromoteUserRole={promoteUserRole}
             onRemoveUserAccount={removeUserAccount}
+            onRefreshUsers={refreshUsersList}
             showToast={showToast}
           />
         )}

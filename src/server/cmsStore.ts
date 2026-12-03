@@ -1506,18 +1506,42 @@ export async function recordAdminAuditLog(
     createdAt: new Date().toISOString(),
   };
 
+  const mergedMetadata = {
+    ...(entry.metadata || {}),
+    ...(entry.targetUserId !== undefined ? { targetUserId: entry.targetUserId } : {}),
+    ...(entry.operationType !== undefined ? { operationType: entry.operationType } : {}),
+    ...(entry.previousValue !== undefined ? { previousValue: entry.previousValue } : {}),
+    ...(entry.newValue !== undefined ? { newValue: entry.newValue } : {}),
+  };
+
+  const basePayload = {
+    id: record.id,
+    actor_id: entry.actorId || null,
+    actor_email: entry.actorEmail,
+    actor_role: entry.actorRole,
+    action: entry.action,
+    entity_type: entry.entityType,
+    entity_id: entry.entityId || null,
+    summary: entry.summary,
+    metadata: mergedMetadata,
+    created_at: record.createdAt,
+  };
+
   try {
-    const { error } = await writer.from('admin_activity_logs').insert({
-      actor_id: entry.actorId || null,
-      actor_email: entry.actorEmail,
-      actor_role: entry.actorRole,
-      action: entry.action,
-      entity_type: entry.entityType,
-      entity_id: entry.entityId || null,
-      summary: entry.summary,
-      metadata: entry.metadata || {},
-    });
+    const extendedPayload = {
+      ...basePayload,
+      target_user_id: entry.targetUserId || null,
+      operation_type: entry.operationType || entry.action,
+      previous_value: entry.previousValue !== undefined ? entry.previousValue : null,
+      new_value: entry.newValue !== undefined ? entry.newValue : null,
+    };
+
+    let { error } = await writer.from('admin_activity_logs').insert(extendedPayload);
+    if (error && isMissingRelationError(error)) {
+      ({ error } = await writer.from('admin_activity_logs').insert(basePayload));
+    }
     if (!error) return;
+    console.warn('[admin_activity_logs insert notice]:', error.message);
   } catch {}
 
   try {
@@ -1554,6 +1578,10 @@ export async function loadAdminAuditLogs(
         action: row.action || '',
         entityType: row.entity_type || '',
         entityId: row.entity_id || undefined,
+        targetUserId: row.target_user_id || row.metadata?.targetUserId || undefined,
+        operationType: row.operation_type || row.metadata?.operationType || row.action || '',
+        previousValue: row.previous_value ?? row.metadata?.previousValue,
+        newValue: row.new_value ?? row.metadata?.newValue,
         summary: row.summary || '',
         metadata: row.metadata || {},
         createdAt: row.created_at,

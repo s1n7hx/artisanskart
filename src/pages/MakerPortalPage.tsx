@@ -287,6 +287,41 @@ export const MakerPortalPage: React.FC = () => {
     }
   };
 
+  const isSuspendedMaker =
+    userRole === 'maker' &&
+    (userStatus !== 'approved' || currentUser?.isActive === false);
+
+  if (isSuspendedMaker) {
+    return (
+      <div className="max-w-md mx-auto my-16 p-8 bg-white rounded-3xl border border-red-200 shadow-sm text-center space-y-5">
+        <SEO
+          title="Maker Studio Paused | ArtisansKart"
+          description="Maker studio access paused."
+          canonicalPath="/maker"
+          noIndex
+        />
+        <div className="w-14 h-14 rounded-full bg-red-50 text-red-600 border border-red-200 flex items-center justify-center mx-auto">
+          <ShieldAlert className="w-7 h-7" />
+        </div>
+        <div className="space-y-1.5">
+          <span className="text-[11px] font-extrabold uppercase tracking-wider text-red-800 bg-red-100 px-3 py-0.5 rounded-full">
+            Studio Access Paused
+          </span>
+          <h2 className="text-2xl font-black text-[#1E293B]">Maker Account Suspended</h2>
+          <p className="text-xs text-slate-500 leading-relaxed">
+            Your Maker Studio privileges are currently paused. Past order history remains safely preserved. Please contact ArtisansKart support to reactivate your studio.
+          </p>
+        </div>
+        <Link
+          to="/contact"
+          className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full bg-[#C85A32] text-white font-bold text-xs hover:bg-[#b04a25] transition"
+        >
+          Contact Support
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8">
       <SEO

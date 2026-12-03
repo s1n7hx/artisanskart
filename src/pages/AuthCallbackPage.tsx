@@ -86,6 +86,7 @@ export const AuthCallbackPage: React.FC = () => {
 
         const assignedRole: UserRole = isMaster ? 'master_admin' : (profile.role || 'customer');
         const assignedStatus: UserStatus = isMaster ? 'approved' : (profile.status || 'approved');
+        const assignedActive = isMaster ? true : profile.isActive !== false && assignedStatus === 'approved';
 
         const userAccount: UserAccount = {
           id: activeUser.id,
@@ -97,6 +98,7 @@ export const AuthCallbackPage: React.FC = () => {
             (isMaster ? 'Master Author' : email.split('@')[0]),
           role: assignedRole,
           status: assignedStatus,
+          isActive: assignedActive,
           school:
             profile.school ||
             (isMaster ? 'ArtisansKart Platform Headquarters' : 'Customer Patron'),
@@ -105,6 +107,11 @@ export const AuthCallbackPage: React.FC = () => {
             activeUser.user_metadata?.avatar_url ||
             activeUser.user_metadata?.picture ||
             '',
+          phone: profile.phone,
+          studioLogoUrl: profile.studioLogoUrl,
+          craftSpecialty: profile.craftSpecialty,
+          hidePhoto: profile.hidePhoto,
+          adminPermissions: profile.adminPermissions,
         };
 
         if (isMounted) {
@@ -118,16 +125,13 @@ export const AuthCallbackPage: React.FC = () => {
           const safeNext = (next && next.startsWith('/') && !next.startsWith('//')) ? next : '';
 
           const currentAppUrl = getEffectiveAppUrl();
-          console.log('[Auth Debug] Current application URL:', typeof window !== 'undefined' ? window.location.origin : '');
-          console.log('[Auth Debug] Auth callback URL:', typeof window !== 'undefined' ? window.location.href : '');
-          console.log('[Auth Debug] Authenticated user:', activeUser.email);
-          console.log('[Auth Debug] Detected role:', assignedRole);
+          console.log('[Auth Debug] Authenticated user:', activeUser.email, '| role:', assignedRole, '| status:', assignedStatus);
 
           let finalRedirect = '/';
-          if (isMaster || assignedRole === 'master_admin' || assignedRole === 'admin') {
+          if (isMaster || assignedRole === 'master_admin' || (assignedRole === 'admin' && assignedActive)) {
             finalRedirect = safeNext || '/admin';
-            showToast('Master Author verified! Welcome to the Admin Portal.', 'shield-check');
-          } else if (assignedRole === 'maker') {
+            showToast('Admin identity verified! Welcome to the Control Center.', 'shield-check');
+          } else if (assignedRole === 'maker' && assignedActive) {
             finalRedirect = safeNext || '/maker';
             showToast(`Welcome back, Maker ${userAccount.name}!`, 'sparkles');
           } else {

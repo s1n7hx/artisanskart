@@ -41,17 +41,19 @@ import {
   fetchPlatformSettings,
   savePlatformSettings,
   fetchAllProfiles,
+  fetchMySessionProfile,
   fetchSupabaseProducts,
   upsertProductInSupabase,
   deleteProductFromSupabase,
   updateUserRole as updateSupabaseUserRole,
   updateUserStatus as updateSupabaseUserStatus,
+  updateUserRoleAndStatus,
   ensureUserProfile,
-  getProfile,
   authorizeNewEmail,
   deleteUserAccountApi,
   fetchMarketplaceStats,
   MarketplaceStats,
+  UserProfile,
 } from '../services/supabase';
 
 interface AppContextType {
@@ -100,6 +102,7 @@ interface AppContextType {
   isAuthModalOpen: boolean;
   setIsAuthModalOpen: (open: boolean) => void;
   usersList: UserAccount[];
+  refreshUsersList: () => Promise<UserAccount[]>;
   grantUserRole: (userId: string, newRole: UserRole) => Promise<void>;
   grantUserStatus: (userId: string, newStatus: UserStatus) => Promise<void>;
   promoteUserRole: (userId: string, newRole: UserRole, newStatus?: UserStatus) => Promise<void>;
@@ -314,31 +317,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const mapProfileToUserAccount = (p: UserProfile): UserAccount => {
+    const emailLower = (p.email || '').trim().toLowerCase();
+    const isMaster = emailLower === MASTER_ADMIN_EMAIL.toLowerCase() || p.role === 'master_admin';
+    const status: UserStatus = isMaster ? 'approved' : ((p.status || 'approved') as UserStatus);
+    return {
+      id: p.id,
+      email: p.email,
+      name: p.full_name || p.name || (p.email ? p.email.split('@')[0] : 'User'),
+      role: isMaster ? 'master_admin' : p.role,
+      status,
+      isActive: isMaster ? true : p.isActive !== false && status === 'approved',
+      school: p.school || '',
+      avatarUrl: p.avatar_url || '',
+      bio: p.bio || '',
+      phone: p.phone || '',
+      studioLogoUrl: p.studioLogoUrl,
+      craftSpecialty: p.craftSpecialty,
+      hidePhoto: p.hidePhoto,
+      adminPermissions: p.adminPermissions,
+      isAuthorizedPreLogin: p.isAuthorizedPreLogin,
+      createdAt: p.created_at,
+    };
+  };
+
+  const refreshUsersList = async (): Promise<UserAccount[]> => {
+    const freshProfiles = await fetchAllProfiles();
+    const mapped = (freshProfiles || []).map(mapProfileToUserAccount);
+    setUsersList(mapped);
+    return mapped;
+  };
+
   // Master Admin grants/elevates user permissions
   const grantUserRole = async (userId: string, newRole: UserRole) => {
     const targetUser = usersList.find((u) => u.id === userId);
     try {
       await updateSupabaseUserRole(userId, newRole, targetUser?.email, targetUser?.school);
-      const freshProfiles = await fetchAllProfiles();
-      if (freshProfiles) {
-        setUsersList(freshProfiles.map((p) => ({
-          id: p.id,
-          email: p.email,
-          name: p.full_name || p.email.split('@')[0],
-          role: p.role,
-          status: p.status || 'approved',
-          school: p.school || '',
-          avatarUrl: p.avatar_url || '',
-          bio: p.bio || '',
-          studioLogoUrl: p.studioLogoUrl,
-          craftSpecialty: p.craftSpecialty,
-          hidePhoto: p.hidePhoto,
-          adminPermissions: p.adminPermissions,
-          isAuthorizedPreLogin: (p as any).isAuthorizedPreLogin,
-        })));
-      }
+      await refreshUsersList();
       if (currentUser && currentUser.id === userId) {
-        setUserRole(newRole);
+        const refreshedSelf = await fetchMySessionProfile();
+        if (refreshedSelf) setCurrentUser(mapProfileToUserAccount(refreshedSelf));
+        else setUserRole(newRole);
       }
       showToast(`Role updated! User is now ${newRole.toUpperCase()}.`, 'shield-check');
     } catch (err: any) {
@@ -353,26 +372,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const targetUser = usersList.find((u) => u.id === userId);
     try {
       await updateSupabaseUserStatus(userId, newStatus, targetUser?.email);
-      const freshProfiles = await fetchAllProfiles();
-      if (freshProfiles) {
-        setUsersList(freshProfiles.map((p) => ({
-          id: p.id,
-          email: p.email,
-          name: p.full_name || p.email.split('@')[0],
-          role: p.role,
-          status: p.status || 'approved',
-          school: p.school || '',
-          avatarUrl: p.avatar_url || '',
-          bio: p.bio || '',
-          studioLogoUrl: p.studioLogoUrl,
-          craftSpecialty: p.craftSpecialty,
-          hidePhoto: p.hidePhoto,
-          adminPermissions: p.adminPermissions,
-          isAuthorizedPreLogin: (p as any).isAuthorizedPreLogin,
-        })));
-      }
+      await refreshUsersList();
       if (currentUser && currentUser.id === userId) {
-        setUserStatus(newStatus);
+        const refreshedSelf = await fetchMySessionProfile();
+        if (refreshedSelf) setCurrentUser(mapProfileToUserAccount(refreshedSelf));
+        else setUserStatus(newStatus);
       }
       showToast(`Account status set to ${newStatus.toUpperCase()}`, 'check-circle-2');
     } catch (err: any) {
@@ -386,30 +390,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const promoteUserRole = async (userId: string, newRole: UserRole, newStatus: UserStatus = 'approved') => {
     const targetUser = usersList.find((u) => u.id === userId);
     try {
-      await updateSupabaseUserRole(userId, newRole, targetUser?.email, targetUser?.school);
-      const freshProfiles = await fetchAllProfiles();
-      if (freshProfiles) {
-        setUsersList(freshProfiles.map((p) => ({
-          id: p.id,
-          email: p.email,
-          name: p.full_name || p.email.split('@')[0],
-          role: p.role,
-          status: p.status || 'approved',
-          school: p.school || '',
-          avatarUrl: p.avatar_url || '',
-          bio: p.bio || '',
-          studioLogoUrl: p.studioLogoUrl,
-          craftSpecialty: p.craftSpecialty,
-          hidePhoto: p.hidePhoto,
-          adminPermissions: p.adminPermissions,
-          isAuthorizedPreLogin: (p as any).isAuthorizedPreLogin,
-        })));
-      }
+      await updateUserRoleAndStatus(userId, newRole, newStatus, targetUser?.email, targetUser?.school);
+      await refreshUsersList();
       if (currentUser && currentUser.id === userId) {
-        setUserRole(newRole);
-        setUserStatus(newStatus);
+        const refreshedSelf = await fetchMySessionProfile();
+        if (refreshedSelf) setCurrentUser(mapProfileToUserAccount(refreshedSelf));
+        else {
+          setUserRole(newRole);
+          setUserStatus(newStatus);
+        }
       }
-      showToast(`Updated to ${newRole.toUpperCase()} in Supabase!`, 'sparkles');
+      showToast(`Updated role to ${newRole.toUpperCase()} (${newStatus}) in Supabase!`, 'sparkles');
     } catch (err: any) {
       console.error('Supabase role update error:', err);
       showToast(`Database error updating role: ${err.message}`, 'alert-circle');
@@ -433,32 +424,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await authorizeNewEmail({
         email: trimmedEmail,
         name: displayName,
-        role: role,
+        role,
         school: studioName,
         authorized_by: currentUser?.email || MASTER_ADMIN_EMAIL,
       });
 
-      // Reload fresh database list from Supabase
-      const freshProfiles = await fetchAllProfiles();
-      if (freshProfiles) {
-        setUsersList(freshProfiles.map((p) => ({
-          id: p.id,
-          email: p.email,
-          name: p.full_name || p.email.split('@')[0],
-          role: p.role,
-          status: p.status || 'approved',
-          school: p.school || '',
-          avatarUrl: p.avatar_url || '',
-          bio: p.bio || '',
-          studioLogoUrl: p.studioLogoUrl,
-          craftSpecialty: p.craftSpecialty,
-          hidePhoto: p.hidePhoto,
-          adminPermissions: p.adminPermissions,
-          isAuthorizedPreLogin: (p as any).isAuthorizedPreLogin,
-        })));
-      }
+      await refreshUsersList();
 
-      // If active user is the one being updated
       if (currentUser && currentUser.email.toLowerCase() === trimmedEmail) {
         setUserRole(role);
         setUserStatus(status);
@@ -483,24 +455,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     try {
       await deleteUserAccountApi(targetUser.id, targetUser.email, currentUser?.email || MASTER_ADMIN_EMAIL);
-      const freshProfiles = await fetchAllProfiles();
-      if (freshProfiles) {
-        setUsersList(freshProfiles.map((p) => ({
-          id: p.id,
-          email: p.email,
-          name: p.full_name || p.email.split('@')[0],
-          role: p.role,
-          status: p.status || 'approved',
-          school: p.school || '',
-          avatarUrl: p.avatar_url || '',
-          bio: p.bio || '',
-          studioLogoUrl: p.studioLogoUrl,
-          craftSpecialty: p.craftSpecialty,
-          hidePhoto: p.hidePhoto,
-          adminPermissions: p.adminPermissions,
-          isAuthorizedPreLogin: (p as any).isAuthorizedPreLogin,
-        })));
-      }
+      await refreshUsersList();
       showToast(`Permanently deleted user account ${targetUser.email}.`, 'trash-2');
     } catch (err: any) {
       console.error('User deletion error:', err);
@@ -679,7 +634,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const [remoteProducts, stats, remoteProfiles] = await Promise.all([
         fetchSupabaseProducts(includeHidden),
         fetchMarketplaceStats().catch(() => null),
-        fetchAllProfiles().catch(() => null),
+        fetchAllProfiles().catch(() => []),
       ]);
       if (Array.isArray(remoteProducts)) {
         setProducts(remoteProducts);
@@ -691,21 +646,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setMarketplaceStats(stats);
       }
       if (remoteProfiles && remoteProfiles.length > 0) {
-        setUsersList(remoteProfiles.map((p) => ({
-          id: p.id,
-          email: p.email,
-          name: p.full_name || p.email.split('@')[0],
-          role: p.role,
-          status: p.status || 'approved',
-          school: p.school || '',
-          avatarUrl: p.avatar_url || '',
-          bio: p.bio || '',
-          studioLogoUrl: p.studioLogoUrl,
-          craftSpecialty: p.craftSpecialty,
-          hidePhoto: p.hidePhoto,
-          adminPermissions: p.adminPermissions,
-          isAuthorizedPreLogin: (p as any).isAuthorizedPreLogin,
-        })));
+        setUsersList(remoteProfiles.map(mapProfileToUserAccount));
       }
     } catch (err) {
       console.warn('Catalog refresh notice:', err);
@@ -740,27 +681,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             localStorage.setItem('artisanskart_maker_earning_percent_v1', String(remotePlatform.makerEarningPercent));
           } catch {}
         }
-        const remoteProfiles = await fetchAllProfiles();
-        if (remoteProfiles && remoteProfiles.length > 0) {
-          setUsersList(remoteProfiles.map((p) => ({
-            id: p.id,
-            email: p.email,
-            name: p.full_name || p.email.split('@')[0],
-            role: p.role,
-            status: p.status || 'approved',
-            school: p.school || '',
-            avatarUrl: p.avatar_url || '',
-            bio: p.bio || '',
-            studioLogoUrl: p.studioLogoUrl,
-            craftSpecialty: p.craftSpecialty,
-            hidePhoto: p.hidePhoto,
-            adminPermissions: p.adminPermissions,
-            isAuthorizedPreLogin: (p as any).isAuthorizedPreLogin,
-          })));
-        }
         const remoteProducts = await fetchSupabaseProducts(false);
         if (Array.isArray(remoteProducts)) {
-          // Authoritative full replacement so deleted/edited/reassigned products never linger in stale local cache
           setProducts(remoteProducts);
           try {
             localStorage.setItem(LOCAL_STORAGE_PRODUCTS_KEY, JSON.stringify(remoteProducts));
@@ -774,73 +696,57 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     initSupabaseData();
 
-    // 1. Initial Supabase session verification directly via getUser() and getSession()
+    const syncAuthenticatedAccount = async (userObj: any) => {
+      const email = (userObj.email || userObj.user_metadata?.email || '').trim().toLowerCase();
+      const isMaster = email === MASTER_ADMIN_EMAIL.toLowerCase() || email === 'ssumollah@gmail.com';
+
+      const profile = await ensureUserProfile(
+        userObj.id,
+        isMaster ? 'ssumollah@gmail.com' : email,
+        userObj.user_metadata?.full_name || userObj.user_metadata?.name || (isMaster ? 'Master Author' : undefined),
+        userObj.user_metadata?.avatar_url || userObj.user_metadata?.picture
+      );
+
+      const resolvedRole: UserRole = isMaster ? 'master_admin' : (profile?.role || 'customer');
+      const resolvedStatus: UserStatus = isMaster ? 'approved' : ((profile?.status as UserStatus) || 'approved');
+      const resolvedActive = isMaster ? true : profile?.isActive !== false && resolvedStatus === 'approved';
+
+      const userAccount: UserAccount = {
+        id: userObj.id,
+        email: isMaster ? 'ssumollah@gmail.com' : email,
+        name:
+          profile?.full_name ||
+          userObj.user_metadata?.full_name ||
+          userObj.user_metadata?.name ||
+          (isMaster ? 'Master Author' : email.split('@')[0]),
+        role: resolvedRole,
+        status: resolvedStatus,
+        isActive: resolvedActive,
+        school: profile?.school || (isMaster ? 'ArtisansKart Platform Headquarters' : 'Customer Patron'),
+        avatarUrl:
+          profile?.avatar_url ||
+          userObj.user_metadata?.avatar_url ||
+          userObj.user_metadata?.picture ||
+          '',
+        phone: profile?.phone,
+        studioLogoUrl: profile?.studioLogoUrl,
+        craftSpecialty: profile?.craftSpecialty,
+        hidePhoto: profile?.hidePhoto,
+        adminPermissions: profile?.adminPermissions || (profile as any)?.admin_permissions,
+      };
+
+      setCurrentUser(userAccount);
+    };
+
+    // 1. Initial Supabase session verification directly via getUser() and server-authoritative sync
     async function verifyInitialSession() {
       try {
         let activeUser = (await supabase.auth.getUser()).data.user;
         if (!activeUser) {
           activeUser = (await supabase.auth.getSession()).data.session?.user || null;
         }
-
         if (activeUser) {
-          const email = (
-            activeUser.email ||
-            activeUser.user_metadata?.email ||
-            ''
-          ).trim().toLowerCase();
-
-          const isMaster =
-            email === MASTER_ADMIN_EMAIL.toLowerCase() ||
-            email === 'ssumollah@gmail.com';
-
-          // Sync with database profile
-          let profile = await getProfile(activeUser.id);
-          if (isMaster) {
-            profile = await ensureUserProfile(
-              activeUser.id,
-              'ssumollah@gmail.com',
-              activeUser.user_metadata?.full_name ||
-                activeUser.user_metadata?.name ||
-                'Master Author',
-              activeUser.user_metadata?.avatar_url || activeUser.user_metadata?.picture
-            );
-          } else if (!profile) {
-            profile = await ensureUserProfile(
-              activeUser.id,
-              email,
-              activeUser.user_metadata?.full_name || activeUser.user_metadata?.name,
-              activeUser.user_metadata?.avatar_url || activeUser.user_metadata?.picture
-            );
-          }
-
-          const resolvedRole: UserRole = isMaster ? 'master_admin' : (profile?.role || 'customer');
-          const resolvedStatus: UserStatus = isMaster ? 'approved' : ((profile?.status as UserStatus) || 'approved');
-
-          const userAccount: UserAccount = {
-            id: activeUser.id,
-            email: isMaster ? 'ssumollah@gmail.com' : email,
-            name:
-              profile?.full_name ||
-              activeUser.user_metadata?.full_name ||
-              activeUser.user_metadata?.name ||
-              (isMaster ? 'Master Author' : email.split('@')[0]),
-            role: resolvedRole,
-            status: resolvedStatus,
-            school:
-              profile?.school ||
-              (isMaster ? 'ArtisansKart Platform Headquarters' : 'Customer Patron'),
-            avatarUrl:
-              profile?.avatar_url ||
-              activeUser.user_metadata?.avatar_url ||
-              activeUser.user_metadata?.picture ||
-              '',
-            studioLogoUrl: profile?.studioLogoUrl,
-            craftSpecialty: profile?.craftSpecialty,
-            hidePhoto: profile?.hidePhoto,
-            adminPermissions: profile?.adminPermissions || (profile as any)?.admin_permissions,
-          };
-
-          setCurrentUser(userAccount);
+          await syncAuthenticatedAccount(activeUser);
         }
       } catch (err) {
         console.warn('Initial session verification notice:', err);
@@ -852,64 +758,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const { data: authListener } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (event === 'SIGNED_OUT' || !session?.user) {
         setCurrentUser(null);
+        setUsersList([]);
       } else if (session?.user) {
-        const email = (
-          session.user.email ||
-          session.user.user_metadata?.email ||
-          ''
-        ).trim().toLowerCase();
-
-        const isMaster =
-          email === MASTER_ADMIN_EMAIL.toLowerCase() ||
-          email === 'ssumollah@gmail.com';
-
-        let profile = await getProfile(session.user.id);
-        if (isMaster) {
-          profile = await ensureUserProfile(
-            session.user.id,
-            'ssumollah@gmail.com',
-            session.user.user_metadata?.full_name ||
-              session.user.user_metadata?.name ||
-              'Master Author',
-            session.user.user_metadata?.avatar_url || session.user.user_metadata?.picture
-          );
-        } else if (!profile) {
-          profile = await ensureUserProfile(
-            session.user.id,
-            email,
-            session.user.user_metadata?.full_name || session.user.user_metadata?.name,
-            session.user.user_metadata?.avatar_url || session.user.user_metadata?.picture
-          );
-        }
-
-        const resolvedRole: UserRole = isMaster ? 'master_admin' : (profile?.role || 'customer');
-        const resolvedStatus: UserStatus = isMaster ? 'approved' : ((profile?.status as UserStatus) || 'approved');
-
-        const userAccount: UserAccount = {
-          id: session.user.id,
-          email: isMaster ? 'ssumollah@gmail.com' : email,
-          name:
-            profile?.full_name ||
-            session.user.user_metadata?.full_name ||
-            session.user.user_metadata?.name ||
-            (isMaster ? 'Master Author' : email.split('@')[0]),
-          role: resolvedRole,
-          status: resolvedStatus,
-          school:
-            profile?.school ||
-            (isMaster ? 'ArtisansKart Platform Headquarters' : 'Customer Patron'),
-          avatarUrl:
-            profile?.avatar_url ||
-            session.user.user_metadata?.avatar_url ||
-            session.user.user_metadata?.picture ||
-            '',
-          studioLogoUrl: profile?.studioLogoUrl,
-          craftSpecialty: profile?.craftSpecialty,
-          hidePhoto: profile?.hidePhoto,
-          adminPermissions: profile?.adminPermissions || (profile as any)?.admin_permissions,
-        };
-
-        setCurrentUser(userAccount);
+        await syncAuthenticatedAccount(session.user);
       }
     });
 
@@ -917,6 +768,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       authListener?.subscription?.unsubscribe();
     };
   }, []);
+
+  // Load admin user directory whenever the active authenticated user has Master Admin or Co-Admin user-view permission
+  useEffect(() => {
+    const canViewAdminDirectory =
+      userRole === 'master_admin' ||
+      (userRole === 'admin' &&
+        userStatus === 'approved' &&
+        currentUser?.isActive !== false &&
+        Boolean(
+          currentUser?.adminPermissions?.permissions ||
+            currentUser?.adminPermissions?.applications ||
+            currentUser?.adminPermissions?.makers
+        ));
+    if (currentUser?.id && canViewAdminDirectory) {
+      refreshUsersList().catch(() => {});
+    }
+  }, [currentUser?.id, userRole, userStatus, currentUser?.isActive, JSON.stringify(currentUser?.adminPermissions || {})]);
 
   const [animationSettings, setAnimationSettings] = useState<AnimationSettings>(() => {
     try {
@@ -1115,7 +983,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setWpConfig((prev) => ({ ...prev, ...partial }));
   };
 
-  const canManageProducts = userRole === 'admin' || userRole === 'master_admin';
+  const canManageProducts =
+    userRole === 'master_admin' ||
+    (userRole === 'admin' && userStatus === 'approved' && currentUser?.isActive !== false);
 
   const updateProduct = async (updated: Product): Promise<boolean> => {
     if (!canManageProducts) {
@@ -1400,6 +1270,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isAuthModalOpen,
         setIsAuthModalOpen,
         usersList,
+        refreshUsersList,
         grantUserRole,
         grantUserStatus,
         promoteUserRole,
