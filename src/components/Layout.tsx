@@ -131,7 +131,9 @@ export const Layout: React.FC = () => {
 
       {/* Main Page Route Outlet */}
       <main className="flex-1">
-        <Outlet />
+        <div key={location.pathname} className="page-enter">
+          <Outlet />
+        </div>
       </main>
 
       {/* Persistent Footer */}

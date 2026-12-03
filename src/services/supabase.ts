@@ -569,8 +569,9 @@ export async function submitMakerApplication(payload: {
   message?: string;
   description?: string;
   photos?: string[];
+  hidePhoto?: boolean;
 }) {
-  const normalizedPayload = {
+  const normalizedPayload: Record<string, any> = {
     user_id: payload.user_id || payload.applicant_id,
     full_name: payload.full_name || payload.applicant_name,
     email: payload.email || payload.applicant_email,
@@ -580,6 +581,9 @@ export async function submitMakerApplication(payload: {
     message: payload.message || payload.description || '',
     photos: payload.photos || [],
   };
+  if (typeof payload.hidePhoto === 'boolean') {
+    normalizedPayload.hidePhoto = payload.hidePhoto;
+  }
 
   const res = await fetch('/api/maker-applications/submit', {
     method: 'POST',
@@ -1282,6 +1286,7 @@ export interface PublicMakerStorefront {
   craftSpecialty: string;
   bio: string;
   avatarUrl: string;
+  hidePhoto?: boolean;
   isApproved: boolean;
   productsCount: number;
   reviewCount: number;
@@ -1397,4 +1402,63 @@ export async function submitProductReviewApi(payload: {
   }
 }
 
+export async function fetchMakerPrivacyApi(): Promise<{
+  success: boolean;
+  hidePhoto: boolean;
+  avatarUrl?: string;
+  makerSlug?: string;
+  error?: string;
+}> {
+  try {
+    const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+    const headers: Record<string, string> = {};
+    if (session?.access_token) {
+      headers['Authorization'] = `Bearer ${session.access_token}`;
+    }
+    const res = await fetch('/api/maker/privacy', { headers });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { success: false, hidePhoto: false, error: json.error || 'Could not load privacy settings.' };
+    }
+    return {
+      success: true,
+      hidePhoto: Boolean(json.hidePhoto),
+      avatarUrl: json.avatarUrl || '',
+      makerSlug: json.makerSlug || '',
+    };
+  } catch (err: any) {
+    return { success: false, hidePhoto: false, error: err.message || 'Network error.' };
+  }
+}
+
+export async function updateMakerPrivacyApi(hidePhoto: boolean): Promise<{
+  success: boolean;
+  hidePhoto: boolean;
+  makerSlug?: string;
+  error?: string;
+}> {
+  try {
+    const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (session?.access_token) {
+      headers['Authorization'] = `Bearer ${session.access_token}`;
+    }
+    const res = await fetch('/api/maker/privacy', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ hidePhoto: Boolean(hidePhoto) }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { success: false, hidePhoto: Boolean(hidePhoto), error: json.error || 'Could not update photo preference.' };
+    }
+    return {
+      success: true,
+      hidePhoto: Boolean(json.hidePhoto),
+      makerSlug: json.makerSlug || '',
+    };
+  } catch (err: any) {
+    return { success: false, hidePhoto: Boolean(hidePhoto), error: err.message || 'Network error.' };
+  }
+}
 

@@ -10,6 +10,8 @@ import {
   ArrowUpDown,
   Zap,
   Images,
+  Check,
+  RotateCcw,
 } from 'lucide-react';
 import { CATEGORIES } from '../data';
 import { useApp } from '../context/AppContext';
@@ -48,6 +50,7 @@ export const MarketplacePage: React.FC = () => {
   const [priceRange, setPriceRange] = useState<PriceRangeOption>('all');
   const [savedOnly, setSavedOnly] = useState(searchParams.get('saved') === 'true');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [justAddedId, setJustAddedId] = useState<number | null>(null);
 
   // Sync URL query params (`?category=...` & `?saved=true`)
   useEffect(() => {
@@ -133,8 +136,29 @@ export const MarketplacePage: React.FC = () => {
     setSearchParams(nextParams, { replace: true });
   };
 
+  const handleResetFilters = () => {
+    setActiveCategory('All');
+    setSearchTerm('');
+    setPriceRange('all');
+    setSortBy('featured');
+    if (savedOnly) handleToggleSavedOnly();
+  };
+
+  const handleQuickAdd = (e: React.MouseEvent, id: number, title: string) => {
+    e.stopPropagation();
+    addToCart(id);
+    setJustAddedId(id);
+    showToast(`Added "${title}" to cart!`, 'shopping-cart');
+    setTimeout(() => {
+      setJustAddedId((curr) => (curr === id ? null : curr));
+    }, 1400);
+  };
+
+  const hasActiveFilter =
+    activeCategory !== 'All' || Boolean(term) || priceRange !== 'all' || sortBy !== 'featured' || savedOnly;
+
   return (
-    <div className="max-w-7xl mx-auto px-4 md:px-8 py-10 space-y-8">
+    <div className="max-w-7xl mx-auto px-4 md:px-8 py-8 md:py-10 space-y-7">
       <SEO
         title="Buy Handmade Crafts & Unique Gifts Online in India | ArtisansKart"
         description="Explore authentic handmade crafts, home decor, clay art, crochet items, and handmade accessories created by independent Indian artisans. Free shipping above ₹499."
@@ -150,7 +174,7 @@ export const MarketplacePage: React.FC = () => {
         <span className="inline-block badge-sage px-4 py-1 rounded-full text-xs font-semibold uppercase tracking-widest">
           Artisan Crafts Catalog
         </span>
-        <h1 className="text-3xl md:text-5xl font-black uppercase text-[#1E293B] tracking-tight">
+        <h1 className="text-3xl md:text-5xl font-black uppercase text-[#1E293B] tracking-tight heading-balance">
           The Marketplace
         </h1>
         <p className="text-slate-600 text-sm md:text-base leading-relaxed">
@@ -158,14 +182,17 @@ export const MarketplacePage: React.FC = () => {
         </p>
       </div>
 
-      {/* Category Pills (Classic Centered Pill Row) */}
-      <div id="categoryPills" className="flex flex-wrap justify-center gap-2">
+      {/* Category Pills (Smooth horizontal scroll on mobile, centered wrap on desktop) */}
+      <div
+        id="categoryPills"
+        className="flex items-center sm:flex-wrap sm:justify-center gap-2 overflow-x-auto no-scrollbar pb-1 px-1"
+      >
         {allCategories.map((c) => (
           <button
             key={c}
             type="button"
             onClick={() => setActiveCategory(c)}
-            className={`pill-btn px-5 py-2 rounded-full text-xs sm:text-sm font-semibold cursor-pointer ${
+            className={`pill-btn btn-press px-5 py-2 rounded-full text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
               c === activeCategory
                 ? 'active shadow-sm'
                 : 'bg-white border border-[#e7e0d8] text-[#1E293B]'
@@ -238,7 +265,7 @@ export const MarketplacePage: React.FC = () => {
               aria-label="Filter by price range"
               value={priceRange}
               onChange={(e) => setPriceRange(e.target.value as PriceRangeOption)}
-              className="w-full px-4 py-2.5 rounded-full bg-[#FAF9F6] border border-[#e7e0d8] text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#C85A32]"
+              className="w-full px-4 py-2.5 rounded-full bg-[#FAF9F6] border border-[#e7e0d8] text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#C85A32] cursor-pointer"
             >
               <option value="all">All Prices</option>
               <option value="under-300">Under ₹300</option>
@@ -254,7 +281,7 @@ export const MarketplacePage: React.FC = () => {
               aria-label="Sort creations"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortOption)}
-              className="w-full px-4 py-2.5 rounded-full bg-[#FAF9F6] border border-[#e7e0d8] text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#C85A32]"
+              className="w-full px-4 py-2.5 rounded-full bg-[#FAF9F6] border border-[#e7e0d8] text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#C85A32] cursor-pointer"
             >
               <option value="featured">Featured</option>
               <option value="price-asc">Price: Low to High</option>
@@ -268,7 +295,7 @@ export const MarketplacePage: React.FC = () => {
             <button
               type="button"
               onClick={handleToggleSavedOnly}
-              className={`w-full py-2.5 px-4 rounded-full text-xs font-semibold border transition flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`btn-press w-full py-2.5 px-4 rounded-full text-xs font-semibold border transition flex items-center justify-center gap-1.5 cursor-pointer ${
                 savedOnly
                   ? 'bg-rose-50 border-rose-300 text-rose-700'
                   : 'bg-[#FAF9F6] border-[#e7e0d8] text-slate-700 hover:border-[#C85A32]'
@@ -281,7 +308,7 @@ export const MarketplacePage: React.FC = () => {
         </div>
 
         {/* Results Meta Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 text-xs text-slate-500 border-t border-[#f0eae1]">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs text-slate-500 border-t border-[#f0eae1]">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-bold text-slate-800 tabular-nums">{filtered.length} creations</span>
             <span>in {activeCategory}</span>
@@ -295,6 +322,15 @@ export const MarketplacePage: React.FC = () => {
                   ? '₹300–₹600'
                   : 'Above ₹600'}
               </span>
+            )}
+            {hasActiveFilter && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-[#C85A32] hover:underline ml-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" /> Reset
+              </button>
             )}
           </div>
 
@@ -318,22 +354,24 @@ export const MarketplacePage: React.FC = () => {
             const productSlug = getProductSlug(p);
             const makerSlug = slugify(p.maker || 'independent-artisan');
             const wishlisted = isWishlisted(p.id);
+            const isJustAdded = justAddedId === p.id;
 
             return (
               <div
                 key={p.id}
                 onClick={() => navigate(`/product/${productSlug}`)}
-                className="bg-white rounded-2xl overflow-hidden card-hover border border-[#f0ebe3] flex flex-col justify-between group cursor-pointer hover:border-[#C85A32]/40"
+                className="bg-white rounded-2xl overflow-hidden card-hover border border-[#e7e0d8] flex flex-col justify-between group cursor-pointer hover:border-[#C85A32]/45"
               >
                 <div>
-                  <div className="relative overflow-hidden bg-[#FAF9F6]">
+                  <div className="relative aspect-[4/3] overflow-hidden bg-[#FAF9F6]">
                     <img
                       src={p.image || FALLBACK_CRAFT_SVG}
                       alt={`${p.title} — Handmade ${p.category} by ${p.maker}`}
+                      referrerPolicy="no-referrer"
                       onError={(e) => {
                         (e.currentTarget as HTMLImageElement).src = FALLBACK_CRAFT_SVG;
                       }}
-                      className="w-full h-52 object-cover group-hover:scale-105 transition duration-300"
+                      className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                       loading="lazy"
                     />
                     <button
@@ -343,10 +381,10 @@ export const MarketplacePage: React.FC = () => {
                         toggleWishlist(p.id);
                       }}
                       aria-label={wishlisted ? `Remove ${p.title} from wishlist` : `Save ${p.title} to wishlist`}
-                      className={`absolute top-3 right-3 w-9 h-9 rounded-full flex items-center justify-center transition shadow-sm cursor-pointer ${
+                      className={`btn-press absolute top-3 right-3 w-9 h-9 rounded-full flex items-center justify-center transition shadow-sm cursor-pointer ${
                         wishlisted
                           ? 'bg-rose-50 text-rose-600 border border-rose-200'
-                          : 'bg-white/90 text-slate-600 hover:text-rose-600 border border-[#e7e0d8]'
+                          : 'bg-white/95 text-slate-600 hover:text-rose-600 border border-[#e7e0d8]'
                       }`}
                     >
                       <Heart className={`w-4 h-4 ${wishlisted ? 'fill-rose-500' : ''}`} />
@@ -405,15 +443,24 @@ export const MarketplacePage: React.FC = () => {
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        addToCart(p.id);
-                        showToast(`Added "${p.title}" to cart!`, 'shopping-cart');
-                      }}
-                      className="px-3 py-2.5 rounded-full border border-[#1E293B] text-[#1E293B] hover:bg-[#1E293B] hover:text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                      onClick={(e) => handleQuickAdd(e, p.id, p.title)}
+                      className={`btn-press px-3 py-2.5 rounded-full text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                        isJustAdded
+                          ? 'bg-emerald-600 border border-emerald-600 text-white'
+                          : 'border border-[#1E293B] text-[#1E293B] hover:bg-[#1E293B] hover:text-white'
+                      }`}
                     >
-                      <ShoppingCart className="w-3.5 h-3.5" />
-                      <span>Add to Cart</span>
+                      {isJustAdded ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Added</span>
+                        </>
+                      ) : (
+                        <>
+                          <ShoppingCart className="w-3.5 h-3.5" />
+                          <span>Add to Cart</span>
+                        </>
+                      )}
                     </button>
 
                     <button
@@ -423,7 +470,7 @@ export const MarketplacePage: React.FC = () => {
                         addToCart(p.id);
                         navigate(`/checkout?product=${productSlug}&qty=1`);
                       }}
-                      className="px-3 py-2.5 rounded-full bg-[#C85A32] text-white hover:bg-[#b04a25] text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                      className="btn-press px-3 py-2.5 rounded-full bg-[#C85A32] text-white hover:bg-[#b04a25] text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
                     >
                       <Zap className="w-3.5 h-3.5 fill-current" />
                       <span>Order Now</span>
@@ -445,13 +492,7 @@ export const MarketplacePage: React.FC = () => {
           </p>
           <button
             type="button"
-            onClick={() => {
-              setActiveCategory('All');
-              setSearchTerm('');
-              setPriceRange('all');
-              setSortBy('featured');
-              if (savedOnly) handleToggleSavedOnly();
-            }}
+            onClick={handleResetFilters}
             className="btn-terracotta text-xs md:text-sm font-semibold px-7 py-3 rounded-full cursor-pointer"
           >
             Reset All Filters

@@ -47,6 +47,8 @@ import {
   fetchProductReviewsApi,
   submitProductReviewApi,
   PersistedProductReview,
+  fetchPublicMakerBySlug,
+  PublicMakerStorefront,
 } from '../services/supabase';
 import { MultiImageUploader } from '../components/MultiImageUploader';
 import { SEO } from '../components/SEO';
@@ -91,8 +93,9 @@ export const ProductDetailPage: React.FC = () => {
   const [isCostBreakdownOpen, setIsCostBreakdownOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'desc' | 'maker' | 'shipping' | 'reviews'>('desc');
 
-  // Real persisted reviews state
+  // Real persisted reviews & public maker profile state
   const [persistedReviews, setPersistedReviews] = useState<PersistedProductReview[]>([]);
+  const [publicMaker, setPublicMaker] = useState<PublicMakerStorefront | null>(null);
   const [isLoadingReviews, setIsLoadingReviews] = useState(false);
   const [reviewAuthorName, setReviewAuthorName] = useState(currentUser?.name || '');
   const [reviewAuthorCity, setReviewAuthorCity] = useState('');
@@ -213,6 +216,25 @@ export const ProductDetailPage: React.FC = () => {
       active = false;
     };
   }, [product?.id, product?.uuid]);
+
+  // Fetch public maker storefront info (respects hidePhoto privacy setting)
+  useEffect(() => {
+    if (!product?.maker) {
+      setPublicMaker(null);
+      return;
+    }
+    let active = true;
+    fetchPublicMakerBySlug(slugify(product.maker))
+      .then((makerData) => {
+        if (active) setPublicMaker(makerData);
+      })
+      .catch(() => {
+        if (active) setPublicMaker(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [product?.maker]);
 
   useEffect(() => {
     if (currentUser?.name && !reviewAuthorName) {
@@ -982,13 +1004,22 @@ export const ProductDetailPage: React.FC = () => {
           {/* Maker Card */}
           <div className="p-4 rounded-2xl bg-white border border-[#e7e0d8] shadow-xs flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-11 h-11 rounded-full bg-[#C85A32]/10 border border-[#C85A32]/20 flex items-center justify-center font-bold text-sm text-[#C85A32] shrink-0">
-                {product.maker
-                  .split(' ')
-                  .map((n) => n[0])
-                  .join('')
-                  .slice(0, 2)
-                  .toUpperCase()}
+              <div className="w-11 h-11 rounded-full bg-[#C85A32]/10 border border-[#C85A32]/20 overflow-hidden flex items-center justify-center font-bold text-sm text-[#C85A32] shrink-0">
+                {publicMaker && !publicMaker.hidePhoto && publicMaker.avatarUrl ? (
+                  <img
+                    src={publicMaker.avatarUrl}
+                    alt={product.maker}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  product.maker
+                    .split(' ')
+                    .map((n) => n[0])
+                    .join('')
+                    .slice(0, 2)
+                    .toUpperCase()
+                )}
               </div>
               <div className="min-w-0">
                 <Link
@@ -1046,11 +1077,11 @@ export const ProductDetailPage: React.FC = () => {
 
           {/* Action Buttons: Add to Cart & Prominent Order Now */}
           <div className="sticky bottom-0 bg-white/95 backdrop-blur-sm -mx-4 px-4 py-3 sm:static sm:p-0 sm:bg-transparent sm:mx-0 z-20 border-t sm:border-t-0 border-[#e7e0d8]">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3">
               <button
                 type="button"
                 onClick={handleAddToCart}
-                className="flex-1 py-3.5 px-4 rounded-xl text-xs sm:text-sm font-bold border-2 border-[#1E293B] text-[#1E293B] hover:bg-[#1E293B] hover:text-white active:scale-[0.98] transition flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                className="flex-1 py-3.5 px-4 rounded-full text-xs sm:text-sm font-bold border-2 border-[#1E293B] text-[#1E293B] hover:bg-[#1E293B] hover:text-white btn-press transition flex items-center justify-center gap-2 cursor-pointer shadow-xs"
               >
                 <ShoppingCart className="w-4 h-4" /> Add to Cart
               </button>
@@ -1058,7 +1089,7 @@ export const ProductDetailPage: React.FC = () => {
               <button
                 type="button"
                 onClick={handleOrderNow}
-                className="flex-1 py-3.5 px-4 rounded-xl text-xs sm:text-sm font-bold bg-[#C85A32] text-white hover:bg-[#a04321] active:scale-[0.98] transition flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-[#C85A32]/25"
+                className="flex-1 py-3.5 px-4 rounded-full text-xs sm:text-sm font-bold bg-[#C85A32] text-white hover:bg-[#a04321] btn-press transition flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-[#C85A32]/25"
               >
                 <Zap className="w-4 h-4 fill-current" /> Order Now
               </button>
@@ -1067,7 +1098,7 @@ export const ProductDetailPage: React.FC = () => {
                 type="button"
                 onClick={handleToggleWishlist}
                 aria-label="Wishlist craft"
-                className={`p-3.5 rounded-xl border transition cursor-pointer shrink-0 ${
+                className={`p-3.5 rounded-full border transition cursor-pointer shrink-0 btn-press ${
                   isWishlisted
                     ? 'border-red-200 bg-red-50 text-red-500'
                     : 'border-slate-200 hover:border-slate-300 text-slate-500'
@@ -1210,8 +1241,17 @@ export const ProductDetailPage: React.FC = () => {
             <div className="space-y-4">
               <h3 className="text-lg font-bold text-slate-900">Artisan Profile</h3>
               <div className="p-6 rounded-3xl bg-white border border-[#e7e0d8] shadow-xs flex flex-col sm:flex-row items-start sm:items-center gap-5">
-                <div className="w-16 h-16 rounded-full bg-[#C85A32]/10 border border-[#C85A32]/30 flex items-center justify-center font-black text-xl text-[#C85A32] shrink-0">
-                  {product.maker[0]}
+                <div className="w-16 h-16 rounded-full bg-[#C85A32]/10 border border-[#C85A32]/30 overflow-hidden flex items-center justify-center font-black text-xl text-[#C85A32] shrink-0">
+                  {publicMaker && !publicMaker.hidePhoto && publicMaker.avatarUrl ? (
+                    <img
+                      src={publicMaker.avatarUrl}
+                      alt={product.maker}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    product.maker[0]
+                  )}
                 </div>
                 <div className="space-y-1.5 flex-1">
                   <h4 className="text-base font-black text-[#1E293B]">{product.maker}</h4>

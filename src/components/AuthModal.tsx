@@ -113,6 +113,20 @@ export const AuthModal: React.FC = () => {
               </div>
             </div>
 
+            {(userRole === 'maker' || userRole === 'admin' || userRole === 'master_admin' || currentUser.email.toLowerCase() === 'ssumollah@gmail.com') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAuthModalOpen(false);
+                  navigate('/maker');
+                }}
+                className="w-full py-2.5 px-3 rounded-full bg-[#C85A32] hover:bg-[#b04a25] text-white text-xs font-bold transition shadow-xs flex items-center justify-center gap-1.5 cursor-pointer btn-press"
+              >
+                <Hammer className="w-3.5 h-3.5" />
+                <span>Open Maker Studio &amp; Photo Privacy</span>
+              </button>
+            )}
+
             {(userRole === 'admin' || userRole === 'master_admin' || currentUser.email.toLowerCase() === 'ssumollah@gmail.com') && (
               <button
                 type="button"
@@ -120,7 +134,7 @@ export const AuthModal: React.FC = () => {
                   setIsAuthModalOpen(false);
                   navigate('/admin');
                 }}
-                className="w-full py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-bold transition shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full py-2.5 px-3 rounded-full bg-slate-900 hover:bg-black text-white text-xs font-bold transition shadow-xs flex items-center justify-center gap-1.5 cursor-pointer btn-press"
               >
                 <Shield className="w-3.5 h-3.5 text-[#C85A32]" />
                 <span>Open Master Author Portal</span>

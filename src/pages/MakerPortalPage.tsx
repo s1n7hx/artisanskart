@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import {
   Wallet,
@@ -27,6 +27,7 @@ import {
   Layers,
   Edit,
   Eye,
+  EyeOff,
   FileText,
   X,
   RefreshCw,
@@ -36,9 +37,10 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { Product, Order, OrderStatus, maskEmail } from '../types';
+import { Product, Order, OrderStatus, maskEmail, slugify } from '../types';
 import { MultiImageUploader } from '../components/MultiImageUploader';
 import { updateOrderStatusWithLifecycle } from '../services/ecommerce';
+import { fetchMakerPrivacyApi, updateMakerPrivacyApi } from '../services/supabase';
 import { SEO } from '../components/SEO';
 
 export const MakerPortalPage: React.FC = () => {
@@ -58,6 +60,56 @@ export const MakerPortalPage: React.FC = () => {
 
 
   const [orderFilterTab, setOrderFilterTab] = useState<'all' | 'awaiting' | 'production' | 'completed'>('all');
+
+  // Maker public photo privacy controls
+  const [hidePhoto, setHidePhoto] = useState<boolean>(false);
+  const [makerAvatarUrl, setMakerAvatarUrl] = useState<string>('');
+  const [makerPublicSlug, setMakerPublicSlug] = useState<string>('');
+  const [privacyLoading, setPrivacyLoading] = useState<boolean>(false);
+  const [privacySaving, setPrivacySaving] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    let active = true;
+    setPrivacyLoading(true);
+    fetchMakerPrivacyApi()
+      .then((res) => {
+        if (!active || !res.success) return;
+        setHidePhoto(Boolean(res.hidePhoto));
+        setMakerAvatarUrl(res.avatarUrl || currentUser.avatarUrl || '');
+        if (res.makerSlug) setMakerPublicSlug(res.makerSlug);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setPrivacyLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentUser?.id]);
+
+  const handleToggleHidePhoto = async () => {
+    if (privacySaving || privacyLoading) return;
+    const nextValue = !hidePhoto;
+    setHidePhoto(nextValue);
+    setPrivacySaving(true);
+    const res = await updateMakerPrivacyApi(nextValue);
+    setPrivacySaving(false);
+
+    if (res.success) {
+      setHidePhoto(res.hidePhoto);
+      if (res.makerSlug) setMakerPublicSlug(res.makerSlug);
+      showToast(
+        res.hidePhoto
+          ? 'Your profile photo is now hidden across all public storefronts.'
+          : 'Your profile photo is now visible on your public storefront.',
+        'check-circle'
+      );
+    } else {
+      setHidePhoto(!nextValue);
+      showToast(res.error || 'Could not save photo privacy setting.', 'alert-circle');
+    }
+  };
 
   // Filter orders assigned to this maker, containing this maker's crafted items, or unassigned awaiting acceptance
   const makerOrders = useMemo(() => {
@@ -271,6 +323,82 @@ export const MakerPortalPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Studio Appearance & Photo Privacy Control */}
+      <div className="bg-white border border-[#e7e0d8] rounded-3xl p-5 sm:p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-5">
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="w-14 h-14 rounded-2xl bg-[#FAF9F6] border border-[#e7e0d8] overflow-hidden flex items-center justify-center shrink-0">
+            {!hidePhoto && (makerAvatarUrl || currentUser?.avatarUrl) ? (
+              <img
+                src={makerAvatarUrl || currentUser?.avatarUrl}
+                alt={currentUser?.name || 'Maker studio'}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <span className="font-black text-xl text-[#C85A32]">
+                {(currentUser?.name || 'A').charAt(0).toUpperCase()}
+              </span>
+            )}
+          </div>
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-sm sm:text-base font-black text-[#1E293B]">
+                Studio Appearance &amp; Photo Privacy
+              </h2>
+              <span
+                className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${
+                  hidePhoto
+                    ? 'bg-slate-100 text-slate-700 border-slate-300'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                }`}
+              >
+                {hidePhoto ? 'Photo Hidden' : 'Photo Visible'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              {hidePhoto
+                ? 'Patrons see your clean studio monogram instead of your personal profile photo on Featured Makers, Maker Directory, and product pages.'
+                : 'Your personal profile photo appears on your public maker storefront and craft pages. Toggle anytime if you prefer extra privacy.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={hidePhoto}
+            aria-label="Hide my photo on public storefront"
+            disabled={privacyLoading || privacySaving}
+            onClick={handleToggleHidePhoto}
+            className={`inline-flex items-center gap-2.5 px-4 py-2.5 rounded-full text-xs font-bold border transition cursor-pointer btn-press disabled:opacity-50 ${
+              hidePhoto
+                ? 'bg-[#1E293B] text-white border-[#1E293B] hover:bg-slate-800 shadow-xs'
+                : 'bg-[#FAF9F6] text-slate-700 border-[#e7e0d8] hover:border-[#C85A32] hover:text-[#C85A32]'
+            }`}
+          >
+            {hidePhoto ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            <span>
+              {privacySaving
+                ? 'Saving...'
+                : privacyLoading
+                ? 'Loading...'
+                : hidePhoto
+                ? 'Photo Hidden (Show Photo)'
+                : 'Hide My Public Photo'}
+            </span>
+          </button>
+
+          <Link
+            to={`/makers/${makerPublicSlug || slugify(currentUser?.name || 'independent-artisan')}`}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full border border-[#e7e0d8] bg-white hover:border-[#C85A32] text-xs font-bold text-[#1E293B] hover:text-[#C85A32] transition btn-press"
+          >
+            <span>Preview Storefront</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      </div>
+
       {/* Metrics Row */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="p-5 rounded-3xl bg-white border border-[#e7e0d8] shadow-xs space-y-1">
@@ -320,7 +448,7 @@ export const MakerPortalPage: React.FC = () => {
             </div>
 
             {/* Filter Pills */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs font-semibold">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => setOrderFilterTab('all')}

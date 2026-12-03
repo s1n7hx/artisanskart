@@ -37,6 +37,15 @@ export const Navbar: React.FC = () => {
     setMobileMenuOpen(false);
   }, [location.pathname]);
 
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
+
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSearchTerm(e.target.value);
     if (location.pathname !== '/marketplace' && e.target.value.trim().length > 0) {
@@ -45,7 +54,7 @@ export const Navbar: React.FC = () => {
   };
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+    `px-3.5 py-1.5 rounded-full text-[13px] font-semibold whitespace-nowrap transition-all duration-150 cursor-pointer btn-press ${
       isActive
         ? 'bg-[#C85A32] text-white shadow-xs'
         : 'text-[#1E293B] hover:text-[#C85A32] hover:bg-black/5'
@@ -217,13 +226,19 @@ export const Navbar: React.FC = () => {
         </div>
       </div>
 
-      {/* Mobile Navigation Drawer */}
+      {/* Mobile Navigation Drawer + Backdrop */}
       {mobileMenuOpen && (
-        <div
-          id="mobileNavDrawer"
-          className="lg:hidden border-t border-[#e7e0d8] bg-[#FAF9F6] px-4 py-5 shadow-xl max-h-[82vh] overflow-y-auto space-y-3"
-        >
-          <div className="grid grid-cols-2 gap-2.5">
+        <>
+          <div
+            aria-hidden="true"
+            onClick={() => setMobileMenuOpen(false)}
+            className="lg:hidden fixed inset-x-0 top-16 bottom-0 bg-black/30 backdrop-blur-[2px] z-40 transition-opacity"
+          />
+          <div
+            id="mobileNavDrawer"
+            className="lg:hidden relative z-50 border-t border-[#e7e0d8] bg-[#FAF9F6] px-4 py-5 shadow-2xl max-h-[82vh] overflow-y-auto space-y-3 page-enter"
+          >
+            <div className="grid grid-cols-2 gap-2.5">
             <NavLink to="/" end onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
               <span>Home</span>
             </NavLink>
@@ -302,6 +317,7 @@ export const Navbar: React.FC = () => {
             </button>
           </div>
         </div>
+        </>
       )}
     </header>
   );

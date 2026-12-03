@@ -159,7 +159,7 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
             <span>{displayBadge || "India's Marketplace for Independent Handmade Creators"}</span>
           </span>
 
-          <h1 className="hero-heading font-black uppercase leading-[0.95] tracking-tight text-4xl sm:text-5xl lg:text-[3.75rem] text-[#1E293B]">
+          <h1 className="hero-heading heading-balance font-black uppercase leading-[0.95] tracking-tight text-4xl sm:text-5xl lg:text-[3.75rem] text-[#1E293B]">
             {displayH1}
             {displayH2 && (
               <>
@@ -191,7 +191,7 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
             <button
               type="button"
               onClick={onOpenMakerSignup}
-              className="font-semibold px-7 py-3.5 rounded-full text-sm md:text-base border-2 border-[#1E293B]/20 text-[#1E293B] hover:bg-[#1E293B]/5 flex items-center gap-2 cursor-pointer transition"
+              className="btn-press font-semibold px-7 py-3.5 rounded-full text-sm md:text-base border-2 border-[#1E293B]/20 text-[#1E293B] hover:bg-[#1E293B]/5 hover:border-[#1E293B]/40 flex items-center gap-2 cursor-pointer transition"
             >
               <PencilRuler className="w-4 h-4" />
               <span>Become a Maker</span>

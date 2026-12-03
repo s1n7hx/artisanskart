@@ -13,6 +13,8 @@ import {
   Building2,
   Zap,
   Images,
+  Check,
+  PackageCheck,
 } from 'lucide-react';
 import { Hero } from '../components/Hero';
 import { Marquee } from '../components/Marquee';
@@ -48,6 +50,7 @@ export const HomePage: React.FC = () => {
   const [homeCategory, setHomeCategory] = useState<string>('All');
   const [featuredMakers, setFeaturedMakers] = useState<PublicMakerStorefront[]>([]);
   const [recentReviews, setRecentReviews] = useState<PersistedProductReview[]>([]);
+  const [justAddedId, setJustAddedId] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -78,6 +81,16 @@ export const HomePage: React.FC = () => {
     }
   };
 
+  const handleQuickAdd = (e: React.MouseEvent, id: number, title: string) => {
+    e.stopPropagation();
+    addToCart(id);
+    setJustAddedId(id);
+    showToast(`Added "${title}" to cart!`, 'shopping-cart');
+    setTimeout(() => {
+      setJustAddedId((curr) => (curr === id ? null : curr));
+    }, 1400);
+  };
+
   const formatINR = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
 
   const spotlightProducts = useMemo(() => {
@@ -98,7 +111,7 @@ export const HomePage: React.FC = () => {
   }, [products, homeCategory]);
 
   return (
-    <div className="space-y-16 md:space-y-24">
+    <div className="space-y-14 md:space-y-20">
       <SEO
         title="ArtisansKart — Discover Unique Handmade Products Online in India"
         description="Discover authentic handmade crafts, ceramic tableware, crochet gifts, accessories, and home decor crafted by independent Indian artisans. Free pan-India shipping above ₹499."
@@ -114,13 +127,58 @@ export const HomePage: React.FC = () => {
       {/* Dual-row Craft Showcase Marquee */}
       <Marquee />
 
+      {/* Quick Value & Delivery Highlights Strip */}
+      <section aria-label="ArtisansKart Guarantees" className="max-w-7xl mx-auto px-4 md:px-8">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="bg-white rounded-2xl border border-[#e7e0d8] p-4 flex items-center gap-3 shadow-2xs">
+            <div className="w-10 h-10 rounded-full bg-[#C85A32]/10 text-[#C85A32] flex items-center justify-center shrink-0">
+              <Heart className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#1E293B] truncate">90% Maker Payout</p>
+              <p className="text-[11px] text-slate-500 truncate">Of agreed base price</p>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-[#e7e0d8] p-4 flex items-center gap-3 shadow-2xs">
+            <div className="w-10 h-10 rounded-full bg-[#8A9A86]/20 text-[#465743] flex items-center justify-center shrink-0">
+              <Leaf className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#1E293B] truncate">Made on Demand</p>
+              <p className="text-[11px] text-slate-500 truncate">2–4 day studio crafting</p>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-[#e7e0d8] p-4 flex items-center gap-3 shadow-2xs">
+            <div className="w-10 h-10 rounded-full bg-[#1E293B]/10 text-[#1E293B] flex items-center justify-center shrink-0">
+              <Truck className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#1E293B] truncate">Free Ship &gt; ₹499</p>
+              <p className="text-[11px] text-slate-500 truncate">₹49 flat pan-India courier</p>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-[#e7e0d8] p-4 flex items-center gap-3 shadow-2xs">
+            <div className="w-10 h-10 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+              <PackageCheck className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#1E293B] truncate">Damage Protected</p>
+              <p className="text-[11px] text-slate-500 truncate">Free remake or refund</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Classic Marketplace Showcase */}
       <section className="max-w-7xl mx-auto px-4 md:px-8">
-        <div className="text-center mb-8">
+        <div className="text-center mb-7">
           <span className="inline-block badge-sage px-4 py-1 rounded-full text-xs font-semibold uppercase tracking-wider mb-3">
             Handmade With Care
           </span>
-          <h2 className="text-3xl md:text-5xl font-black uppercase tracking-tight text-[#1E293B]">
+          <h2 className="text-3xl md:text-5xl font-black uppercase tracking-tight text-[#1E293B] heading-balance">
             The Marketplace
           </h2>
           <p className="text-slate-600 mt-2 max-w-2xl mx-auto text-sm md:text-base">
@@ -128,14 +186,14 @@ export const HomePage: React.FC = () => {
           </p>
         </div>
 
-        {/* Iconic Rounded-Full Category Filter Pills */}
-        <div className="flex flex-wrap justify-center gap-2 mb-10">
+        {/* Rounded-Full Category Filter Pills (Horizontal scroll on narrow phones, centered wrap on sm+) */}
+        <div className="flex items-center sm:flex-wrap sm:justify-center gap-2 mb-9 overflow-x-auto no-scrollbar pb-1 px-1">
           {CATEGORIES.slice(0, 7).map((cat) => (
             <button
               key={cat}
               type="button"
               onClick={() => setHomeCategory(cat)}
-              className={`pill-btn px-5 py-2 rounded-full text-xs sm:text-sm font-semibold cursor-pointer ${
+              className={`pill-btn btn-press px-5 py-2 rounded-full text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
                 cat === homeCategory
                   ? 'active shadow-sm'
                   : 'bg-white border border-[#e7e0d8] text-[#1E293B]'
@@ -151,22 +209,24 @@ export const HomePage: React.FC = () => {
             const productSlug = getProductSlug(p);
             const makerTargetSlug = slugify(p.maker || 'independent-artisan');
             const wishlisted = isWishlisted(p.id);
+            const isJustAdded = justAddedId === p.id;
 
             return (
               <div
                 key={p.id}
                 onClick={() => navigate(`/product/${productSlug}`)}
-                className="bg-white rounded-2xl overflow-hidden card-hover border border-[#f0ebe3] flex flex-col justify-between group cursor-pointer hover:border-[#C85A32]/40"
+                className="bg-white rounded-2xl overflow-hidden card-hover border border-[#e7e0d8] flex flex-col justify-between group cursor-pointer hover:border-[#C85A32]/45"
               >
                 <div>
-                  <div className="relative overflow-hidden bg-[#FAF9F6]">
+                  <div className="relative aspect-[4/3] overflow-hidden bg-[#FAF9F6]">
                     <img
                       src={p.image || FALLBACK_CRAFT_SVG}
                       alt={`${p.title} — Handmade ${p.category} by ${p.maker}`}
+                      referrerPolicy="no-referrer"
                       onError={(e) => {
                         (e.currentTarget as HTMLImageElement).src = FALLBACK_CRAFT_SVG;
                       }}
-                      className="w-full h-52 object-cover group-hover:scale-105 transition duration-300"
+                      className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                       loading="lazy"
                     />
                     <button
@@ -176,10 +236,10 @@ export const HomePage: React.FC = () => {
                         toggleWishlist(p.id);
                       }}
                       aria-label={wishlisted ? `Remove ${p.title} from wishlist` : `Save ${p.title} to wishlist`}
-                      className={`absolute top-3 right-3 w-9 h-9 rounded-full flex items-center justify-center transition shadow-sm cursor-pointer ${
+                      className={`btn-press absolute top-3 right-3 w-9 h-9 rounded-full flex items-center justify-center transition shadow-sm cursor-pointer ${
                         wishlisted
                           ? 'bg-rose-50 text-rose-600 border border-rose-200'
-                          : 'bg-white/90 text-slate-600 hover:text-rose-600 border border-[#e7e0d8]'
+                          : 'bg-white/95 text-slate-600 hover:text-rose-600 border border-[#e7e0d8]'
                       }`}
                     >
                       <Heart className={`w-4 h-4 ${wishlisted ? 'fill-rose-500' : ''}`} />
@@ -238,15 +298,24 @@ export const HomePage: React.FC = () => {
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        addToCart(p.id);
-                        showToast(`Added "${p.title}" to cart!`, 'shopping-cart');
-                      }}
-                      className="px-3 py-2.5 rounded-full border border-[#1E293B] text-[#1E293B] hover:bg-[#1E293B] hover:text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                      onClick={(e) => handleQuickAdd(e, p.id, p.title)}
+                      className={`btn-press px-3 py-2.5 rounded-full text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                        isJustAdded
+                          ? 'bg-emerald-600 border border-emerald-600 text-white'
+                          : 'border border-[#1E293B] text-[#1E293B] hover:bg-[#1E293B] hover:text-white'
+                      }`}
                     >
-                      <ShoppingCart className="w-3.5 h-3.5" />
-                      <span>Add to Cart</span>
+                      {isJustAdded ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Added</span>
+                        </>
+                      ) : (
+                        <>
+                          <ShoppingCart className="w-3.5 h-3.5" />
+                          <span>Add to Cart</span>
+                        </>
+                      )}
                     </button>
 
                     <button
@@ -256,7 +325,7 @@ export const HomePage: React.FC = () => {
                         addToCart(p.id);
                         navigate(`/checkout?product=${productSlug}&qty=1`);
                       }}
-                      className="px-3 py-2.5 rounded-full bg-[#C85A32] text-white hover:bg-[#b04a25] text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                      className="btn-press px-3 py-2.5 rounded-full bg-[#C85A32] text-white hover:bg-[#b04a25] text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
                     >
                       <Zap className="w-3.5 h-3.5 fill-current" />
                       <span>Order Now</span>
@@ -281,14 +350,14 @@ export const HomePage: React.FC = () => {
       </section>
 
       {/* Restored Signature Dark-Slate Collections Section */}
-      <section className="bg-[#1E293B] rounded-[2.5rem] md:rounded-[3.5rem] px-4 md:px-10 py-16 md:py-24 text-white mx-2 sm:mx-4 md:mx-6 overflow-hidden">
+      <section className="bg-[#1E293B] rounded-[2.5rem] md:rounded-[3.5rem] px-4 md:px-10 py-16 md:py-22 text-white mx-2 sm:mx-4 md:mx-6 overflow-hidden">
         <div className="max-w-6xl mx-auto">
-          <div className="text-center mb-12 md:mb-16">
+          <div className="text-center mb-12 md:mb-14">
             <span className="text-[#8A9A86] text-xs font-semibold uppercase tracking-widest">
               Curated Series
             </span>
             <h2
-              className="font-black uppercase text-white tracking-tight mt-2"
+              className="font-black uppercase text-white tracking-tight mt-2 heading-balance"
               style={{ fontSize: 'clamp(2.25rem, 6vw, 4.5rem)', lineHeight: 1 }}
             >
               Collections
@@ -302,7 +371,7 @@ export const HomePage: React.FC = () => {
             {COLLECTIONS.map((c) => (
               <div
                 key={c.n}
-                className="rounded-[2rem] border-2 border-white/15 bg-[#1E293B] p-5 md:p-7 shadow-2xl flex flex-col justify-between"
+                className="rounded-[2rem] border-2 border-white/15 bg-[#1E293B] p-5 md:p-7 shadow-2xl flex flex-col justify-between hover:border-white/30 transition"
               >
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -323,7 +392,7 @@ export const HomePage: React.FC = () => {
                         setActiveCategory(c.category);
                         navigate(`/marketplace?category=${encodeURIComponent(c.category)}`);
                       }}
-                      className="border-2 border-white/40 text-white rounded-full px-5 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-white/10 transition cursor-pointer"
+                      className="btn-press border-2 border-white/40 text-white rounded-full px-5 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-white/10 transition cursor-pointer"
                     >
                       Shop Category
                     </button>
@@ -337,6 +406,7 @@ export const HomePage: React.FC = () => {
                       src={c.img1}
                       alt={c.title}
                       loading="lazy"
+                      referrerPolicy="no-referrer"
                       onError={(e) => {
                         (e.currentTarget as HTMLImageElement).src = FALLBACK_CRAFT_SVG;
                       }}
@@ -346,6 +416,7 @@ export const HomePage: React.FC = () => {
                       src={c.img2}
                       alt={c.title}
                       loading="lazy"
+                      referrerPolicy="no-referrer"
                       onError={(e) => {
                         (e.currentTarget as HTMLImageElement).src = FALLBACK_CRAFT_SVG;
                       }}
@@ -357,6 +428,7 @@ export const HomePage: React.FC = () => {
                       src={c.img3}
                       alt={c.title}
                       loading="lazy"
+                      referrerPolicy="no-referrer"
                       onError={(e) => {
                         (e.currentTarget as HTMLImageElement).src = FALLBACK_CRAFT_SVG;
                       }}
@@ -378,7 +450,7 @@ export const HomePage: React.FC = () => {
             </Link>
             <Link
               to="/track"
-              className="bg-white/10 hover:bg-white/20 text-white border border-white/25 text-sm font-semibold px-7 py-3.5 rounded-full transition"
+              className="btn-press bg-white/10 hover:bg-white/20 text-white border border-white/25 text-sm font-semibold px-7 py-3.5 rounded-full transition"
             >
               Track Existing Order
             </Link>
@@ -386,7 +458,7 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* Featured Makers Strip */}
+      {/* Featured Makers Strip (Respects maker hidePhoto setting cleanly) */}
       {featuredMakers.length > 0 && (
         <section className="max-w-7xl mx-auto px-4 md:px-8">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
@@ -408,49 +480,52 @@ export const HomePage: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {featuredMakers.map((maker) => (
-              <Link
-                key={maker.id || maker.slug}
-                to={`/makers/${maker.slug}`}
-                className="group bg-white rounded-2xl border border-[#e7e0d8] p-6 hover:border-[#C85A32]/50 hover:shadow-md transition flex flex-col justify-between space-y-4"
-              >
-                <div className="flex items-center gap-4">
-                  {maker.avatarUrl ? (
-                    <img
-                      src={maker.avatarUrl}
-                      alt={maker.name}
-                      className="w-14 h-14 rounded-full object-cover border border-[#e7e0d8] shrink-0"
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    <div className="w-14 h-14 rounded-full bg-[#C85A32]/10 text-[#C85A32] text-2xl font-black flex items-center justify-center shrink-0">
-                      {maker.name.charAt(0).toUpperCase()}
+            {featuredMakers.map((maker) => {
+              const showPhoto = Boolean(maker.avatarUrl && !maker.hidePhoto);
+              return (
+                <Link
+                  key={maker.id || maker.slug}
+                  to={`/makers/${maker.slug}`}
+                  className="group bg-white rounded-2xl border border-[#e7e0d8] p-6 hover:border-[#C85A32]/50 card-hover flex flex-col justify-between space-y-4"
+                >
+                  <div className="flex items-center gap-4">
+                    {showPhoto ? (
+                      <img
+                        src={maker.avatarUrl}
+                        alt={maker.name}
+                        className="w-14 h-14 rounded-full object-cover border border-[#e7e0d8] shrink-0"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <div className="w-14 h-14 rounded-full bg-[#C85A32]/10 border border-[#C85A32]/20 text-[#C85A32] text-2xl font-black flex items-center justify-center shrink-0">
+                        {maker.name.charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C85A32]">
+                        {maker.craftSpecialty}
+                      </span>
+                      <h3 className="text-xl font-bold text-[#1E293B] group-hover:text-[#C85A32] transition truncate">
+                        {maker.name}
+                      </h3>
+                      <p className="text-xs text-slate-500 flex items-center gap-1 truncate">
+                        <Building2 className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{maker.studio}</span>
+                      </p>
                     </div>
-                  )}
-                  <div className="min-w-0">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C85A32]">
-                      {maker.craftSpecialty}
-                    </span>
-                    <h3 className="text-xl font-bold text-[#1E293B] group-hover:text-[#C85A32] transition truncate">
-                      {maker.name}
-                    </h3>
-                    <p className="text-xs text-slate-500 flex items-center gap-1 truncate">
-                      <Building2 className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{maker.studio}</span>
-                    </p>
                   </div>
-                </div>
 
-                <div className="pt-3 border-t border-[#f0eae1] flex items-center justify-between text-xs font-bold text-slate-700 group-hover:text-[#C85A32] transition">
-                  <span>
-                    {maker.productsCount} {maker.productsCount === 1 ? 'Craft Listed' : 'Crafts Listed'}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    Visit Studio <ArrowRight className="w-3.5 h-3.5" />
-                  </span>
-                </div>
-              </Link>
-            ))}
+                  <div className="pt-3 border-t border-[#f0eae1] flex items-center justify-between text-xs font-bold text-slate-700 group-hover:text-[#C85A32] transition">
+                    <span>
+                      {maker.productsCount} {maker.productsCount === 1 ? 'Craft Listed' : 'Crafts Listed'}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      Visit Studio <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-1" />
+                    </span>
+                  </div>
+                </Link>
+              );
+            })}
           </div>
         </section>
       )}
@@ -458,11 +533,11 @@ export const HomePage: React.FC = () => {
       {/* Fair Pricing & How It Works Section */}
       <section className="max-w-7xl mx-auto px-4 md:px-8">
         <div className="bg-white rounded-[2.5rem] border border-[#e7e0d8] p-6 sm:p-10 md:p-14 shadow-xs">
-          <div className="text-center max-w-2xl mx-auto mb-12">
+          <div className="text-center max-w-2xl mx-auto mb-10">
             <span className="inline-block badge-sage px-4 py-1 rounded-full text-xs font-semibold uppercase tracking-widest mb-3">
               Fair Pricing &amp; Transparency
             </span>
-            <h2 className="text-3xl md:text-5xl font-black uppercase text-[#1E293B]">
+            <h2 className="text-3xl md:text-5xl font-black uppercase text-[#1E293B] heading-balance">
               How ArtisansKart Works
             </h2>
             <p className="text-slate-600 mt-3 text-sm md:text-base leading-relaxed">
@@ -512,7 +587,7 @@ export const HomePage: React.FC = () => {
             </Link>
             <Link
               to="/about"
-              className="inline-flex items-center gap-2 bg-white border border-[#e7e0d8] hover:border-[#1E293B] text-sm font-semibold text-[#1E293B] px-7 py-3 rounded-full transition"
+              className="btn-press inline-flex items-center gap-2 bg-white border border-[#e7e0d8] hover:border-[#1E293B] text-sm font-semibold text-[#1E293B] px-7 py-3 rounded-full transition"
             >
               <span>About ArtisansKart</span>
               <ArrowRight className="w-4 h-4" />
@@ -568,7 +643,7 @@ export const HomePage: React.FC = () => {
             <span className="text-xs font-semibold uppercase tracking-widest text-[#5c6a58]">
               Partner With Us
             </span>
-            <h2 className="text-2xl md:text-3xl font-black uppercase text-[#1E293B] mt-2 mb-3">
+            <h2 className="text-2xl md:text-3xl font-black uppercase text-[#1E293B] mt-2 mb-3 heading-balance">
               Are you an independent maker or craft studio?
             </h2>
             <p className="text-slate-600 text-sm leading-relaxed">
@@ -586,7 +661,7 @@ export const HomePage: React.FC = () => {
             </button>
             <Link
               to="/makers"
-              className="bg-white border border-[#e7e0d8] text-[#1E293B] hover:border-[#1E293B] text-xs md:text-sm font-semibold px-7 py-3.5 rounded-full transition"
+              className="btn-press bg-white border border-[#e7e0d8] text-[#1E293B] hover:border-[#1E293B] text-xs md:text-sm font-semibold px-7 py-3.5 rounded-full transition"
             >
               View Creator Directory
             </Link>

@@ -22,6 +22,7 @@ import {
   Coins,
   Send,
   Image as ImageIcon,
+  EyeOff,
 } from 'lucide-react';
 
 const CRAFT_CATEGORIES = [
@@ -55,6 +56,7 @@ export const BecomeAMakerPage: React.FC = () => {
   const [message, setMessage] = useState('');
   const [photos, setPhotos] = useState<string[]>([]);
   const [primaryPhoto, setPrimaryPhoto] = useState<string>('');
+  const [hidePhoto, setHidePhoto] = useState<boolean>(false);
 
   // Sync user info if available
   useEffect(() => {
@@ -167,6 +169,7 @@ export const BecomeAMakerPage: React.FC = () => {
         message: trimmedMsg,
         description: trimmedMsg,
         photos: photos.filter(Boolean),
+        hidePhoto,
       };
 
       const appResult = await submitMakerApplication(payload);
@@ -549,6 +552,29 @@ export const BecomeAMakerPage: React.FC = () => {
                 />
               </div>
 
+              {/* Maker Photo Privacy Preference */}
+              <label
+                htmlFor="hideMakerPhotoCheckbox"
+                className="flex items-start gap-3 p-4 rounded-2xl bg-[#FAF9F6] border border-[#e7e0d8] hover:border-[#C85A32]/50 transition cursor-pointer"
+              >
+                <input
+                  id="hideMakerPhotoCheckbox"
+                  type="checkbox"
+                  checked={hidePhoto}
+                  onChange={(e) => setHidePhoto(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-[#C85A32] rounded cursor-pointer shrink-0"
+                />
+                <div className="space-y-0.5 text-xs">
+                  <span className="font-bold text-slate-900 flex items-center gap-1.5">
+                    <EyeOff className="w-3.5 h-3.5 text-[#C85A32]" />
+                    Hide my personal profile photo on public maker pages
+                  </span>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    Display your clean studio monogram instead of your account photo across ArtisansKart. You can change this anytime in your Maker Studio.
+                  </p>
+                </div>
+              </label>
+
               {/* Notice */}
               <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 flex items-start gap-2">
                 <ShieldCheck className="w-4 h-4 text-[#C85A32] shrink-0 mt-0.5" />
@@ -561,7 +587,7 @@ export const BecomeAMakerPage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full py-3.5 px-6 rounded-xl bg-[#C85A32] hover:bg-[#b04a25] text-white font-bold text-sm shadow-sm transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  className="w-full py-3.5 px-6 rounded-full bg-[#C85A32] hover:bg-[#b04a25] text-white font-bold text-sm shadow-sm transition flex items-center justify-center gap-2 cursor-pointer btn-press disabled:opacity-50"
                 >
                   <Send className="w-4 h-4" />
                   <span>{submitting ? 'Submitting Application...' : 'Submit Maker Application'}</span>

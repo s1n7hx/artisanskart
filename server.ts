@@ -4127,6 +4127,18 @@ app.post(['/api/maker-applications/submit', '/api/maker-applications'], async (r
       }, { onConflict: 'key' });
     } catch (e) {}
 
+    // Optionally persist initial photo privacy preference chosen during application
+    if (typeof req.body?.hidePhoto === 'boolean') {
+      try {
+        const privacyMap = await loadMakerPrivacyMap();
+        const entry = { hidePhoto: Boolean(req.body.hidePhoto), updatedAt: new Date().toISOString() };
+        privacyMap[`id:${validUserId}`] = entry;
+        const nameSlug = toUrlSlug(name);
+        if (nameSlug) privacyMap[`slug:${nameSlug}`] = entry;
+        await saveMakerPrivacyMap(privacyMap);
+      } catch {}
+    }
+
     console.log(`🔨 [Maker Application Stored in Supabase] ID: ${insertedDbApp.id} from ${name} (${contactEmail}, Studio: ${studio})`);
 
     // 4. Send email notification to MASTER_ADMIN_EMAIL
@@ -6217,11 +6229,199 @@ app.post('/api/reviews', async (req: Request, res: Response) => {
 });
 
 // -------------------------------------------------------------
+// Maker Studio Photo Privacy Preferences (/api/maker/privacy)
+// Allows makers to hide/show their personal profile photo publicly.
+// Stored cleanly by non-PII user UUID & studio slug (no email PII stored).
+// -------------------------------------------------------------
+interface MakerPrivacyPref {
+  hidePhoto: boolean;
+  updatedAt: string;
+}
+
+const MAKER_PRIVACY_FILE_PATH = path.resolve(__dirname, 'data', 'maker-privacy.json');
+
+async function loadMakerPrivacyMap(): Promise<Record<string, MakerPrivacyPref>> {
+  try {
+    const reader = hasServiceRoleKey ? supabaseAdmin : supabaseReadClient;
+    const { data, error } = await reader
+      .from('site_settings')
+      .select('value')
+      .eq('key', 'maker_privacy_preferences_v1')
+      .maybeSingle();
+
+    if (!error && data?.value && typeof data.value === 'object' && !Array.isArray(data.value)) {
+      return data.value as Record<string, MakerPrivacyPref>;
+    }
+  } catch {}
+
+  try {
+    if (fs.existsSync(MAKER_PRIVACY_FILE_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(MAKER_PRIVACY_FILE_PATH, 'utf-8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, MakerPrivacyPref>;
+      }
+    }
+  } catch {}
+
+  return {};
+}
+
+async function saveMakerPrivacyMap(map: Record<string, MakerPrivacyPref>): Promise<void> {
+  if (hasServiceRoleKey) {
+    try {
+      const { error } = await supabaseAdmin
+        .from('site_settings')
+        .upsert(
+          {
+            key: 'maker_privacy_preferences_v1',
+            value: map,
+            description: 'Maker photo visibility preferences (keyed by UUID & slug)',
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'key' }
+        );
+      if (!error) return;
+    } catch {}
+  }
+
+  try {
+    const dir = path.dirname(MAKER_PRIVACY_FILE_PATH);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(MAKER_PRIVACY_FILE_PATH, JSON.stringify(map, null, 2), 'utf-8');
+  } catch {}
+}
+
+function isMakerPhotoHidden(
+  privacyMap: Record<string, MakerPrivacyPref>,
+  opts: { userId?: string; slug?: string; name?: string }
+): boolean {
+  const uid = String(opts.userId || '').trim();
+  const slug = String(opts.slug || toUrlSlug(String(opts.name || ''))).trim().toLowerCase();
+  if (uid && privacyMap[`id:${uid}`]) {
+    return Boolean(privacyMap[`id:${uid}`].hidePhoto);
+  }
+  if (slug && privacyMap[`slug:${slug}`]) {
+    return Boolean(privacyMap[`slug:${slug}`].hidePhoto);
+  }
+  return false;
+}
+
+app.get('/api/maker/privacy', async (req: Request, res: Response) => {
+  try {
+    let authContext: { user: any; profile: any };
+    try {
+      authContext = await getAuthenticatedUser(req);
+    } catch {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+
+    const callerId = String(authContext.user?.id || '').trim();
+    const callerRole = String(authContext.profile?.role || 'customer').toLowerCase();
+    const callerName = String(authContext.profile?.full_name || authContext.user?.user_metadata?.full_name || '').trim();
+    const callerSlug = toUrlSlug(callerName);
+
+    const requestedMakerId = String(req.query.makerId || '').trim();
+    const isAdminCaller = callerRole === 'admin' || callerRole === 'master_admin';
+    const targetId = isAdminCaller && requestedMakerId ? requestedMakerId : callerId;
+
+    let targetSlug = callerSlug;
+    let avatarUrl = String(authContext.profile?.avatar_url || authContext.user?.user_metadata?.avatar_url || '').trim();
+
+    if (isAdminCaller && requestedMakerId && requestedMakerId !== callerId && hasServiceRoleKey) {
+      const { data: targetProfile } = await supabaseAdmin
+        .from('profiles')
+        .select('full_name, avatar_url')
+        .eq('id', requestedMakerId)
+        .maybeSingle();
+      if (targetProfile) {
+        targetSlug = toUrlSlug(String(targetProfile.full_name || ''));
+        avatarUrl = String(targetProfile.avatar_url || '').trim();
+      }
+    }
+
+    const privacyMap = await loadMakerPrivacyMap();
+    const hidePhoto = isMakerPhotoHidden(privacyMap, {
+      userId: targetId,
+      slug: targetSlug,
+      name: callerName,
+    });
+
+    return res.json({
+      success: true,
+      hidePhoto,
+      avatarUrl,
+      makerSlug: targetSlug,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/maker/privacy', async (req: Request, res: Response) => {
+  try {
+    let authContext: { user: any; profile: any };
+    try {
+      authContext = await getAuthenticatedUser(req);
+    } catch {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+
+    if (typeof req.body?.hidePhoto !== 'boolean') {
+      return res.status(400).json({ success: false, error: 'hidePhoto must be a boolean value.' });
+    }
+
+    const callerId = String(authContext.user?.id || '').trim();
+    const callerRole = String(authContext.profile?.role || 'customer').toLowerCase();
+    const isAdminCaller = callerRole === 'admin' || callerRole === 'master_admin';
+    const requestedMakerId = String(req.body?.makerId || '').trim();
+
+    if (requestedMakerId && requestedMakerId !== callerId && !isAdminCaller) {
+      return res.status(403).json({ success: false, error: 'Forbidden: cannot modify another maker’s privacy settings.' });
+    }
+
+    const targetId = isAdminCaller && requestedMakerId ? requestedMakerId : callerId;
+    let targetName = String(authContext.profile?.full_name || authContext.user?.user_metadata?.full_name || '').trim();
+
+    if (isAdminCaller && requestedMakerId && requestedMakerId !== callerId && hasServiceRoleKey) {
+      const { data: targetProfile } = await supabaseAdmin
+        .from('profiles')
+        .select('full_name')
+        .eq('id', targetId)
+        .maybeSingle();
+      if (targetProfile?.full_name) {
+        targetName = String(targetProfile.full_name).trim();
+      }
+    }
+
+    const targetSlug = toUrlSlug(targetName);
+    const hidePhoto = Boolean(req.body.hidePhoto);
+    const privacyMap = await loadMakerPrivacyMap();
+    const pref: MakerPrivacyPref = { hidePhoto, updatedAt: new Date().toISOString() };
+
+    if (targetId) privacyMap[`id:${targetId}`] = pref;
+    if (targetSlug) privacyMap[`slug:${targetSlug}`] = pref;
+
+    await saveMakerPrivacyMap(privacyMap);
+
+    console.log(`🔒 [Maker Privacy Updated] ${targetName || targetId}: hidePhoto=${hidePhoto}`);
+
+    return res.json({
+      success: true,
+      hidePhoto,
+      makerSlug: targetSlug,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
 // Public Non-PII Maker Directory & Storefronts (/api/makers/public)
 // Builds real creator storefronts without leaking emails, phones, or payout UPIs.
+// Respects maker photo privacy preferences (omits avatarUrl when hidePhoto=true).
 // -------------------------------------------------------------
 async function buildPublicMakersDirectory() {
-  const [{ data: dbProducts }, { data: dbProfiles }, { data: dbApps }, allReviews] = await Promise.all([
+  const [{ data: dbProducts }, { data: dbProfiles }, { data: dbApps }, allReviews, privacyMap] = await Promise.all([
     supabaseReadClient.from('products').select('*').order('created_at', { ascending: false }),
     hasServiceRoleKey
       ? supabaseAdmin.from('profiles').select('id, full_name, role, school, bio, avatar_url').in('role', ['maker', 'admin'])
@@ -6230,6 +6430,7 @@ async function buildPublicMakersDirectory() {
       ? supabaseAdmin.from('maker_applications').select('user_id, applicant_name, studio_name, craft_type, status').eq('status', 'approved')
       : Promise.resolve({ data: [] as any[] }),
     loadPersistedReviews(),
+    loadMakerPrivacyMap(),
   ]);
 
   const products = (dbProducts || []).filter((p: any) => p.is_published !== false).map(mapDbRowToProduct);
@@ -6256,6 +6457,11 @@ async function buildPublicMakersDirectory() {
     const displayName = String(prof.full_name || 'Artisan Creator').trim();
     const slug = toUrlSlug(displayName) || `maker-${String(prof.id).slice(0, 8)}`;
     const appInfo = approvedApps.find((a: any) => String(a.user_id) === String(prof.id));
+    const hidePhoto = isMakerPhotoHidden(privacyMap, {
+      userId: String(prof.id),
+      slug,
+      name: displayName,
+    });
 
     storefrontMap.set(slug, {
       id: prof.id,
@@ -6264,7 +6470,8 @@ async function buildPublicMakersDirectory() {
       studio: String(prof.school || appInfo?.studio_name || 'Independent Craft Studio').trim(),
       craftSpecialty: String(appInfo?.craft_type || 'Handmade Artisan Crafts').trim(),
       bio: String(prof.bio || '').trim(),
-      avatarUrl: prof.avatar_url || '',
+      avatarUrl: hidePhoto ? '' : (prof.avatar_url || ''),
+      hidePhoto,
       isApproved: true,
       products: [] as any[],
     });
@@ -6279,6 +6486,11 @@ async function buildPublicMakersDirectory() {
     let entry = storefrontMap.get(slug);
     if (!entry) {
       const isApproved = Boolean(prod.makerId && approvedUserIds.has(String(prod.makerId)));
+      const hidePhoto = isMakerPhotoHidden(privacyMap, {
+        userId: String(prod.makerId || ''),
+        slug,
+        name: makerName,
+      });
       entry = {
         id: prod.makerId || slug,
         slug,
@@ -6286,7 +6498,8 @@ async function buildPublicMakersDirectory() {
         studio: String(linkedProfile?.school || prod.school || 'Independent Craft Studio').trim(),
         craftSpecialty: prod.category || 'Handmade Crafts',
         bio: String(linkedProfile?.bio || '').trim(),
-        avatarUrl: linkedProfile?.avatar_url || '',
+        avatarUrl: hidePhoto ? '' : (linkedProfile?.avatar_url || ''),
+        hidePhoto,
         isApproved,
         products: [] as any[],
       };
@@ -6338,7 +6551,7 @@ async function buildPublicMakersDirectory() {
 app.get('/api/makers/public', async (_req: Request, res: Response) => {
   try {
     const directory = await buildPublicMakersDirectory();
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    res.setHeader('Cache-Control', 'public, max-age=10, must-revalidate');
     return res.json({
       success: true,
       count: directory.storefronts.length,
@@ -6361,7 +6574,7 @@ app.get('/api/makers/public/:slug', async (req: Request, res: Response) => {
       return res.status(404).json({ success: false, error: 'Maker storefront not found.' });
     }
 
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    res.setHeader('Cache-Control', 'public, max-age=10, must-revalidate');
     return res.json({ success: true, maker: matched });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });

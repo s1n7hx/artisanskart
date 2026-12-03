@@ -12,6 +12,8 @@ import {
   Sparkles,
   Star,
   User,
+  Zap,
+  Check,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
@@ -40,11 +42,13 @@ export const MakerStorefrontPage: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategoryFilter, setActiveCategoryFilter] = useState('All');
+  const [justAddedId, setJustAddedId] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
     setIsLoading(true);
     setNotFound(false);
+    setActiveCategoryFilter('All');
 
     if (makerSlug) {
       fetchPublicMakerBySlug(makerSlug)
@@ -83,6 +87,16 @@ export const MakerStorefrontPage: React.FC = () => {
 
   const formatINR = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
 
+  const handleQuickAdd = (e: React.MouseEvent, id: number, title: string) => {
+    e.stopPropagation();
+    addToCart(id);
+    setJustAddedId(id);
+    showToast(`Added "${title}" to cart!`, 'shopping-cart');
+    setTimeout(() => {
+      setJustAddedId((curr) => (curr === id ? null : curr));
+    }, 1400);
+  };
+
   const filteredMakers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return makers.filter((m) => {
@@ -105,7 +119,7 @@ export const MakerStorefrontPage: React.FC = () => {
   if (isLoading) {
     return (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8 animate-pulse">
-        <div className="h-10 w-64 bg-[#e7e0d8]/60 rounded-xl" />
+        <div className="h-10 w-64 bg-[#e7e0d8]/60 rounded-full" />
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
           {[1, 2, 3].map((i) => (
             <div key={i} className="h-64 rounded-3xl bg-white border border-[#e7e0d8]" />
@@ -129,20 +143,20 @@ export const MakerStorefrontPage: React.FC = () => {
           <div className="w-16 h-16 rounded-full bg-amber-50 text-[#C85A32] border border-amber-200 flex items-center justify-center mx-auto">
             <User className="w-8 h-8" />
           </div>
-          <h1 className="font-display text-3xl font-bold text-[#1E293B]">Maker Storefront Not Found</h1>
+          <h1 className="text-3xl font-black uppercase text-[#1E293B]">Maker Storefront Not Found</h1>
           <p className="text-sm text-slate-600">
             This creator storefront may have changed or moved. Explore all active independent studios on ArtisansKart.
           </p>
           <div className="flex justify-center gap-3 pt-2">
             <Link
               to="/makers"
-              className="px-6 py-3 rounded-xl bg-[#C85A32] text-white text-xs font-bold hover:bg-[#a84724] transition"
+              className="btn-terracotta px-6 py-3 rounded-full text-xs font-bold transition"
             >
               Browse All Makers
             </Link>
             <Link
               to="/marketplace"
-              className="px-6 py-3 rounded-xl border border-[#e7e0d8] text-slate-700 text-xs font-bold hover:bg-white transition"
+              className="px-6 py-3 rounded-full border border-[#e7e0d8] text-slate-700 text-xs font-bold hover:bg-white transition"
             >
               Back to Marketplace
             </Link>
@@ -152,6 +166,7 @@ export const MakerStorefrontPage: React.FC = () => {
     }
 
     const makerCategories = ['All', ...selectedMaker.categories];
+    const showMakerAvatar = Boolean(selectedMaker.avatarUrl && !selectedMaker.hidePhoto);
     const makerSchema = {
       '@type': 'Person',
       name: selectedMaker.name,
@@ -166,7 +181,7 @@ export const MakerStorefrontPage: React.FC = () => {
     };
 
     return (
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-12">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-10">
         <SEO
           title={`${selectedMaker.name} — Handmade ${selectedMaker.craftSpecialty} Studio | ArtisansKart`}
           description={
@@ -175,7 +190,7 @@ export const MakerStorefrontPage: React.FC = () => {
               : `Explore authentic handmade ${selectedMaker.craftSpecialty} creations crafted by ${selectedMaker.name} (${selectedMaker.studio}) on ArtisansKart.`
           }
           canonicalPath={`/makers/${selectedMaker.slug}`}
-          ogImage={selectedMaker.avatarUrl || selectedMaker.products[0]?.image}
+          ogImage={showMakerAvatar ? selectedMaker.avatarUrl : selectedMaker.products[0]?.image}
           schema={makerSchema}
           breadcrumbs={[
             { name: 'Home', path: '/' },
@@ -202,18 +217,21 @@ export const MakerStorefrontPage: React.FC = () => {
         </nav>
 
         {/* Studio Banner */}
-        <section className="bg-white rounded-3xl border border-[#e7e0d8] p-6 sm:p-10 shadow-xs">
+        <section className="bg-white rounded-[2rem] border border-[#e7e0d8] p-6 sm:p-10 shadow-xs">
           <div className="flex flex-col md:flex-row md:items-center gap-6 justify-between">
             <div className="flex items-start sm:items-center gap-5">
-              {selectedMaker.avatarUrl ? (
+              {showMakerAvatar ? (
                 <img
                   src={selectedMaker.avatarUrl}
                   alt={selectedMaker.name}
-                  className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border border-[#e7e0d8] shrink-0"
+                  className="w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover border-2 border-[#e7e0d8] shrink-0 shadow-xs"
                   referrerPolicy="no-referrer"
                 />
               ) : (
-                <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-[#C85A32]/10 border border-[#C85A32]/20 flex items-center justify-center font-display text-3xl font-bold text-[#C85A32] shrink-0">
+                <div
+                  aria-label={`${selectedMaker.name} Studio Monogram`}
+                  className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-[#C85A32]/10 border-2 border-[#C85A32]/25 flex items-center justify-center text-3xl font-black text-[#C85A32] shrink-0"
+                >
                   {selectedMaker.name.charAt(0).toUpperCase()}
                 </div>
               )}
@@ -227,7 +245,7 @@ export const MakerStorefrontPage: React.FC = () => {
                   <span aria-hidden="true" className="text-slate-300">•</span>
                   <span>{selectedMaker.craftSpecialty}</span>
                 </div>
-                <h1 className="font-display text-3xl sm:text-4xl font-bold text-[#1E293B]">
+                <h1 className="text-3xl sm:text-4xl font-black uppercase text-[#1E293B] tracking-tight">
                   {selectedMaker.name}
                 </h1>
                 <p className="text-sm text-slate-500 flex items-center gap-1.5">
@@ -256,7 +274,7 @@ export const MakerStorefrontPage: React.FC = () => {
                 ) : (
                   <>
                     <div className="text-sm font-bold text-slate-700">New Studio</div>
-                    <div className="text-[11px] text-slate-500">No reviews yet</div>
+                    <div className="text-[11px] text-slate-500">Fresh creations</div>
                   </>
                 )}
               </div>
@@ -274,7 +292,7 @@ export const MakerStorefrontPage: React.FC = () => {
         <section className="space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#1E293B]">
+              <h2 className="text-2xl sm:text-3xl font-black uppercase text-[#1E293B]">
                 Creations by {selectedMaker.name}
               </h2>
               <p className="text-xs sm:text-sm text-slate-500">
@@ -289,9 +307,9 @@ export const MakerStorefrontPage: React.FC = () => {
                     key={cat}
                     type="button"
                     onClick={() => setActiveCategoryFilter(cat)}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                    className={`btn-press px-4 py-2 rounded-full text-xs font-semibold transition cursor-pointer ${
                       activeCategoryFilter === cat
-                        ? 'bg-[#1E293B] text-white'
+                        ? 'bg-[#C85A32] text-white shadow-xs'
                         : 'bg-white border border-[#e7e0d8] text-slate-700 hover:border-[#C85A32]'
                     }`}
                   >
@@ -318,65 +336,103 @@ export const MakerStorefrontPage: React.FC = () => {
               {makerFilteredProducts.map((p) => {
                 const wishlisted = isWishlisted(p.id);
                 const slug = getProductSlug(p);
+                const isJustAdded = justAddedId === p.id;
                 return (
                   <div
                     key={p.id}
                     onClick={() => navigate(`/product/${slug}`)}
-                    className="product-card group bg-white rounded-2xl overflow-hidden border border-[#e7e0d8] flex flex-col cursor-pointer"
+                    className="card-hover group bg-white rounded-2xl overflow-hidden border border-[#e7e0d8] flex flex-col justify-between cursor-pointer hover:border-[#C85A32]/45"
                   >
-                    <div className="relative aspect-square overflow-hidden bg-[#FAF9F6]">
-                      <img
-                        src={p.image || FALLBACK_CRAFT_SVG}
-                        alt={`${p.title} — Handmade ${p.category} by ${selectedMaker.name}`}
-                        loading="lazy"
-                        onError={(e) => {
-                          (e.currentTarget as HTMLImageElement).src = FALLBACK_CRAFT_SVG;
-                        }}
-                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                      />
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleWishlist(p.id);
-                        }}
-                        aria-label={wishlisted ? `Remove ${p.title} from wishlist` : `Save ${p.title} to wishlist`}
-                        className={`absolute top-3 right-3 w-10 h-10 rounded-full flex items-center justify-center transition shadow-xs cursor-pointer ${
-                          wishlisted
-                            ? 'bg-rose-50 text-rose-600 border border-rose-200'
-                            : 'bg-white/90 text-slate-600 hover:text-rose-600 border border-[#e7e0d8]'
-                        }`}
-                      >
-                        <Heart className={`w-4 h-4 ${wishlisted ? 'fill-rose-500' : ''}`} />
-                      </button>
+                    <div>
+                      <div className="relative aspect-[4/3] overflow-hidden bg-[#FAF9F6]">
+                        <img
+                          src={p.image || FALLBACK_CRAFT_SVG}
+                          alt={`${p.title} — Handmade ${p.category} by ${selectedMaker.name}`}
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).src = FALLBACK_CRAFT_SVG;
+                          }}
+                          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                        />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleWishlist(p.id);
+                          }}
+                          aria-label={wishlisted ? `Remove ${p.title} from wishlist` : `Save ${p.title} to wishlist`}
+                          className={`btn-press absolute top-3 right-3 w-9 h-9 rounded-full flex items-center justify-center transition shadow-xs cursor-pointer ${
+                            wishlisted
+                              ? 'bg-rose-50 text-rose-600 border border-rose-200'
+                              : 'bg-white/95 text-slate-600 hover:text-rose-600 border border-[#e7e0d8]'
+                          }`}
+                        >
+                          <Heart className={`w-4 h-4 ${wishlisted ? 'fill-rose-500' : ''}`} />
+                        </button>
+                      </div>
+
+                      <div className="p-4 pb-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5c6a58]">
+                          {p.category}
+                        </span>
+                        <h3 className="font-bold text-[#1E293B] text-base mt-1 line-clamp-1 group-hover:text-[#C85A32] transition">
+                          {p.title}
+                        </h3>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {p.reviews > 0 ? `★ ${p.rating} (${p.reviews})` : 'Made on order'}
+                        </p>
+                      </div>
                     </div>
 
-                    <div className="p-4 flex flex-col flex-1">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5c6a58]">
-                        {p.category}
-                      </span>
-                      <h3 className="font-bold text-[#1E293B] text-base mt-1 line-clamp-1 group-hover:text-[#C85A32] transition">
-                        {p.title}
-                      </h3>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {p.reviews > 0 ? `★ ${p.rating} (${p.reviews})` : 'Made on order'}
-                      </p>
-
-                      <div className="mt-auto pt-4 flex items-center justify-between border-t border-[#f0eae1]">
-                        <span className="text-lg font-black text-[#1E293B] tabular-nums">
+                    <div className="p-4 pt-2 space-y-2.5">
+                      <div className="flex items-center justify-between pt-2 border-t border-[#f0eae1]">
+                        <span className="text-xl font-black text-[#1E293B] tabular-nums">
                           {formatINR(p.price)}
                         </span>
+                        <Link
+                          to={`/product/${slug}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="text-xs font-semibold text-[#1E293B] underline decoration-[#C85A32] underline-offset-4 hover:text-[#C85A32]"
+                        >
+                          View Details
+                        </Link>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={(e) => handleQuickAdd(e, p.id, p.title)}
+                          className={`btn-press px-3 py-2.5 rounded-full text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                            isJustAdded
+                              ? 'bg-emerald-600 border border-emerald-600 text-white'
+                              : 'border border-[#1E293B] text-[#1E293B] hover:bg-[#1E293B] hover:text-white'
+                          }`}
+                        >
+                          {isJustAdded ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Added</span>
+                            </>
+                          ) : (
+                            <>
+                              <ShoppingCart className="w-3.5 h-3.5" />
+                              <span>Add to Cart</span>
+                            </>
+                          )}
+                        </button>
+
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             addToCart(p.id);
-                            showToast(`Added "${p.title}" to cart!`, 'shopping-cart');
+                            navigate(`/checkout?product=${slug}&qty=1`);
                           }}
-                          aria-label={`Add ${p.title} to cart`}
-                          className="w-10 h-10 rounded-xl bg-[#1E293B] text-white flex items-center justify-center hover:bg-[#C85A32] transition cursor-pointer"
+                          className="btn-press px-3 py-2.5 rounded-full bg-[#C85A32] text-white hover:bg-[#b04a25] text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
                         >
-                          <ShoppingCart className="w-4 h-4" />
+                          <Zap className="w-3.5 h-3.5 fill-current" />
+                          <span>Order Now</span>
                         </button>
                       </div>
                     </div>
@@ -390,7 +446,7 @@ export const MakerStorefrontPage: React.FC = () => {
         {/* Genuine Maker Reviews */}
         {selectedMaker.reviews && selectedMaker.reviews.length > 0 && (
           <section className="pt-6 border-t border-[#e7e0d8] space-y-5">
-            <h2 className="font-display text-2xl font-bold text-[#1E293B]">
+            <h2 className="text-2xl font-black uppercase text-[#1E293B]">
               Verified Patron Reviews
             </h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -420,7 +476,7 @@ export const MakerStorefrontPage: React.FC = () => {
 
   // Makers Directory Route (/makers)
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 md:py-16 space-y-10">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 md:py-14 space-y-10">
       <SEO
         title="Meet Independent Indian Makers & Craft Studios | ArtisansKart"
         description="Discover independent Indian artisans, ceramicists, crochet makers, and craft studios verified on ArtisansKart. Shop directly from studio storefronts."
@@ -432,10 +488,10 @@ export const MakerStorefrontPage: React.FC = () => {
       />
 
       <div className="max-w-3xl mx-auto text-center space-y-3">
-        <span className="text-xs font-semibold uppercase tracking-widest text-[#5c6a58]">
+        <span className="inline-block badge-sage px-4 py-1 rounded-full text-xs font-semibold uppercase tracking-widest">
           Independent Craft Directory
         </span>
-        <h1 className="font-display text-3xl sm:text-5xl font-bold text-[#1E293B]">
+        <h1 className="text-3xl sm:text-5xl font-black uppercase text-[#1E293B] heading-balance">
           Makers Behind ArtisansKart
         </h1>
         <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
@@ -450,7 +506,7 @@ export const MakerStorefrontPage: React.FC = () => {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search makers by name, studio, or craft..."
-            className="w-full pl-11 pr-4 py-3 rounded-xl bg-white border border-[#e7e0d8] text-sm focus:outline-none focus:border-[#C85A32]"
+            className="w-full pl-11 pr-4 py-3 rounded-full bg-white border border-[#e7e0d8] text-sm focus:outline-none focus:border-[#C85A32]"
           />
         </div>
       </div>
@@ -466,7 +522,7 @@ export const MakerStorefrontPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setSearchQuery('')}
-              className="text-xs font-bold text-[#C85A32] hover:underline cursor-pointer"
+              className="btn-terracotta px-6 py-2.5 rounded-full text-xs font-bold cursor-pointer"
             >
               Show All Makers
             </button>
@@ -477,11 +533,12 @@ export const MakerStorefrontPage: React.FC = () => {
           {filteredMakers.map((maker) => {
             const targetSlug = maker.slug || slugify(maker.name);
             const previewImg = maker.products[0]?.image;
+            const showAvatar = Boolean(maker.avatarUrl && !maker.hidePhoto);
             return (
               <Link
                 key={maker.id || targetSlug}
                 to={`/makers/${targetSlug}`}
-                className="group bg-white rounded-2xl border border-[#e7e0d8] overflow-hidden hover:border-[#C85A32]/50 hover:shadow-md transition flex flex-col"
+                className="group bg-white rounded-2xl border border-[#e7e0d8] overflow-hidden hover:border-[#C85A32]/50 card-hover flex flex-col"
               >
                 {/* Preview Strip */}
                 <div className="h-44 bg-[#FAF9F6] relative overflow-hidden border-b border-[#e7e0d8]">
@@ -490,6 +547,7 @@ export const MakerStorefrontPage: React.FC = () => {
                       src={previewImg}
                       alt={`${maker.name} — ${maker.craftSpecialty}`}
                       loading="lazy"
+                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                     />
                   ) : (
@@ -497,37 +555,51 @@ export const MakerStorefrontPage: React.FC = () => {
                       <Sparkles className="w-8 h-8" />
                     </div>
                   )}
-                  <span className="absolute top-3 left-3 bg-white/95 text-[#1E293B] text-[11px] font-semibold px-2.5 py-1 rounded-lg border border-[#e7e0d8]">
+                  <span className="absolute top-3 left-3 bg-white/95 text-[#1E293B] text-[11px] font-semibold px-3 py-1 rounded-full border border-[#e7e0d8]">
                     {maker.productsCount} {maker.productsCount === 1 ? 'Craft' : 'Crafts'}
                   </span>
                 </div>
 
                 {/* Studio Details */}
                 <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C85A32]">
-                        {maker.craftSpecialty}
-                      </span>
-                      {maker.reviewCount > 0 && (
-                        <span className="text-xs font-bold text-slate-700 flex items-center gap-1">
-                          <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                          {maker.averageRating}
+                  <div className="flex items-start gap-3.5">
+                    {showAvatar ? (
+                      <img
+                        src={maker.avatarUrl}
+                        alt={maker.name}
+                        className="w-11 h-11 rounded-full object-cover border border-[#e7e0d8] shrink-0"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <div className="w-11 h-11 rounded-full bg-[#C85A32]/10 border border-[#C85A32]/20 text-[#C85A32] font-black text-lg flex items-center justify-center shrink-0">
+                        {maker.name.charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C85A32] truncate">
+                          {maker.craftSpecialty}
                         </span>
+                        {maker.reviewCount > 0 && (
+                          <span className="text-xs font-bold text-slate-700 flex items-center gap-1 shrink-0">
+                            <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                            {maker.averageRating}
+                          </span>
+                        )}
+                      </div>
+                      <h2 className="text-lg font-bold text-[#1E293B] group-hover:text-[#C85A32] transition truncate">
+                        {maker.name}
+                      </h2>
+                      <p className="text-xs text-slate-500 flex items-center gap-1 truncate">
+                        <Building2 className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{maker.studio}</span>
+                      </p>
+                      {maker.bio && (
+                        <p className="text-xs text-slate-600 line-clamp-2 pt-1 leading-relaxed">
+                          {maker.bio}
+                        </p>
                       )}
                     </div>
-                    <h2 className="font-display text-xl font-bold text-[#1E293B] group-hover:text-[#C85A32] transition">
-                      {maker.name}
-                    </h2>
-                    <p className="text-xs text-slate-500 flex items-center gap-1">
-                      <Building2 className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{maker.studio}</span>
-                    </p>
-                    {maker.bio && (
-                      <p className="text-xs text-slate-600 line-clamp-2 pt-1 leading-relaxed">
-                        {maker.bio}
-                      </p>
-                    )}
                   </div>
 
                   <div className="pt-3 border-t border-[#f0eae1] flex items-center justify-between text-xs font-bold text-[#1E293B] group-hover:text-[#C85A32] transition">
