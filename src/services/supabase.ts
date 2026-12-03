@@ -31,6 +31,10 @@ export interface UserProfile {
   grade_class?: string;
   bio?: string;
   payout_upi?: string;
+  adminPermissions?: Record<string, boolean>;
+  studioLogoUrl?: string;
+  craftSpecialty?: string;
+  hidePhoto?: boolean;
   isAuthorizedPreLogin?: boolean;
   created_at?: string;
 }
@@ -262,6 +266,7 @@ export async function fetchAllProfiles(): Promise<UserProfile[]> {
           role: (u.email || '').trim().toLowerCase() === 'ssumollah@gmail.com' ? 'master_admin' : (u.role || 'customer'),
           status: u.status || 'approved',
           school: u.school || '',
+          adminPermissions: u.adminPermissions || u.admin_permissions,
           isAuthorizedPreLogin: u.isAuthorizedPreLogin,
           created_at: u.created_at || u.updated_at || new Date().toISOString(),
         })) as UserProfile[];
@@ -786,29 +791,27 @@ export async function uploadImageToBucket(file: File, bucket = 'cms-assets'): Pr
  *    using HTML5 Canvas into a lightweight, high-fidelity base64 Data URL so
  *    the picture persists seamlessly across browser reloads and sessions.
  */
-export async function processAndUploadImage(file: File, bucket = 'cms-assets'): Promise<string> {
-  try {
-    const publicUrl = await uploadImageToBucket(file, bucket);
-    if (publicUrl && publicUrl.startsWith('http')) {
-      return publicUrl;
-    }
-  } catch (err) {
-    // Graceful fallback to client-side compressed base64
-  }
-
-  return new Promise((resolve, reject) => {
+export async function processAndUploadImage(
+  file: File,
+  bucket = 'cms-assets',
+  folder = 'general'
+): Promise<string> {
+  // 1. Read and resize via Canvas when possible for crisp optimization
+  const compressedDataUrl: string = await new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Failed to read image file'));
     reader.onload = (e) => {
       const result = e.target?.result as string;
-      if (!result) {
-        return reject(new Error('Empty file content'));
+      if (!result) return reject(new Error('Empty file content'));
+
+      if (file.type === 'image/svg+xml' || file.type === 'image/x-icon' || file.type === 'image/vnd.microsoft.icon') {
+        return resolve(result);
       }
 
       const img = new Image();
-      img.onerror = () => resolve(result); // Fallback to raw data url
+      img.onerror = () => resolve(result);
       img.onload = () => {
-        const maxDim = 1200;
+        const maxDim = 1400;
         let width = img.width;
         let height = img.height;
 
@@ -826,19 +829,51 @@ export async function processAndUploadImage(file: File, bucket = 'cms-assets'): 
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          return resolve(result);
-        }
+        if (!ctx) return resolve(result);
 
         ctx.drawImage(img, 0, 0, width, height);
-        // High quality JPEG compression (keeps size ~80-160KB)
-        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.84);
-        resolve(compressedDataUrl);
+        const targetMime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        resolve(canvas.toDataURL(targetMime, 0.86));
       };
       img.src = result;
     };
     reader.readAsDataURL(file);
   });
+
+  // 2. Try authenticated server-side /api/media/upload first (indexes into Media Library + persists to Supabase Storage)
+  try {
+    const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+    if (session?.access_token) {
+      const res = await fetch('/api/media/upload', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          dataUrl: compressedDataUrl,
+          fileName: file.name,
+          mimeType: file.type || 'image/jpeg',
+          folder,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success && json.publicUrl) {
+        return json.publicUrl;
+      }
+    }
+  } catch {}
+
+  // 3. Direct Supabase Storage bucket upload fallback
+  try {
+    const publicUrl = await uploadImageToBucket(file, bucket);
+    if (publicUrl && publicUrl.startsWith('http')) {
+      return publicUrl;
+    }
+  } catch {}
+
+  // 4. Lightweight base64 fallback only if storage is unreachable
+  return compressedDataUrl;
 }
 
 // -------------------------------------------------------------
@@ -883,10 +918,18 @@ export async function savePlatformSettings(settings: { makerEarningPercent: numb
 // -------------------------------------------------------------
 // Product Catalog Operations
 // -------------------------------------------------------------
-export async function fetchSupabaseProducts(): Promise<Product[] | null> {
-  // 1. Try server API endpoint (uses service role key)
+export async function fetchSupabaseProducts(includeHidden = false): Promise<Product[] | null> {
+  // 1. Try server API endpoint (uses service role key & cache: no-store)
   try {
-    const res = await fetch('/api/products');
+    const headers: Record<string, string> = {};
+    if (includeHidden) {
+      const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+      if (session?.access_token) headers['Authorization'] = `Bearer ${session.access_token}`;
+    }
+    const res = await fetch(`/api/products${includeHidden ? '?includeHidden=1' : ''}`, {
+      headers,
+      cache: 'no-store',
+    });
     if (res.ok) {
       const serverData = await res.json();
       if (serverData.success && Array.isArray(serverData.products)) {
@@ -946,12 +989,14 @@ export async function fetchSupabaseProducts(): Promise<Product[] | null> {
 }
 
 export async function upsertProductInSupabase(product: Product, makerId?: string) {
+  const resolvedMakerId = makerId !== undefined ? makerId : product.makerId;
   const payload = {
     ...product,
-    makerId: makerId || product.makerId,
+    makerId: resolvedMakerId,
   };
 
   // 1. Try server API endpoint with service role bypass + verified Bearer session
+  let serverRejectedWithAuthOrValidation = false;
   try {
     const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -971,6 +1016,12 @@ export async function upsertProductInSupabase(product: Product, makerId?: string
       return [data.product];
     }
 
+    if (res.status >= 400 && res.status < 500) {
+      serverRejectedWithAuthOrValidation = true;
+      console.warn('❌ [Server Product Save Error]:', data.error, data.details, data.hint);
+      return null;
+    }
+
     if (data.error) {
       console.warn('❌ [Server Product Save Error]:', data.error, data.details, data.hint);
     }
@@ -978,7 +1029,11 @@ export async function upsertProductInSupabase(product: Product, makerId?: string
     console.warn('Notice calling server save product endpoint:', err.message);
   }
 
-  // 2. Client-side SDK fallback with normalized columns
+  if (serverRejectedWithAuthOrValidation) {
+    return null;
+  }
+
+  // 2. Client-side SDK fallback with normalized columns (only when server is unavailable)
   try {
     const gallery = product.images && product.images.length > 0
       ? product.images
@@ -1097,7 +1152,7 @@ export async function clearOrdersApi(mode: 'test' | 'all', email: string, confir
 // -------------------------------------------------------------
 export async function fetchCollections(): Promise<CollectionItem[]> {
   try {
-    const res = await fetch('/api/collections');
+    const res = await fetch('/api/collections', { cache: 'no-store' });
     if (res.ok) {
       const json = await res.json();
       if (json.success && Array.isArray(json.collections)) {
@@ -1286,6 +1341,7 @@ export interface PublicMakerStorefront {
   craftSpecialty: string;
   bio: string;
   avatarUrl: string;
+  studioLogoUrl?: string;
   hidePhoto?: boolean;
   isApproved: boolean;
   productsCount: number;
@@ -1312,7 +1368,7 @@ export interface PersistedProductReview {
 
 export async function fetchMarketplaceStats(): Promise<MarketplaceStats | null> {
   try {
-    const res = await fetch('/api/marketplace/stats');
+    const res = await fetch('/api/marketplace/stats', { cache: 'no-store' });
     if (res.ok) {
       const json = await res.json();
       if (json.success && json.stats) return json.stats;
@@ -1323,7 +1379,7 @@ export async function fetchMarketplaceStats(): Promise<MarketplaceStats | null> 
 
 export async function fetchPublicMakers(): Promise<PublicMakerStorefront[]> {
   try {
-    const res = await fetch('/api/makers/public');
+    const res = await fetch('/api/makers/public', { cache: 'no-store' });
     if (res.ok) {
       const json = await res.json();
       if (json.success && Array.isArray(json.makers)) return json.makers;
@@ -1334,7 +1390,7 @@ export async function fetchPublicMakers(): Promise<PublicMakerStorefront[]> {
 
 export async function fetchPublicMakerBySlug(slug: string): Promise<PublicMakerStorefront | null> {
   try {
-    const res = await fetch(`/api/makers/public/${encodeURIComponent(slug)}`);
+    const res = await fetch(`/api/makers/public/${encodeURIComponent(slug)}`, { cache: 'no-store' });
     if (res.ok) {
       const json = await res.json();
       if (json.success && json.maker) return json.maker;
@@ -1354,7 +1410,7 @@ export async function fetchProductReviewsApi(params?: {
     if (params?.productUuid) qs.set('productUuid', params.productUuid);
     if (params?.makerSlug) qs.set('makerSlug', params.makerSlug);
 
-    const res = await fetch(`/api/reviews${qs.toString() ? `?${qs.toString()}` : ''}`);
+    const res = await fetch(`/api/reviews${qs.toString() ? `?${qs.toString()}` : ''}`, { cache: 'no-store' });
     if (res.ok) {
       const json = await res.json();
       if (json.success) {

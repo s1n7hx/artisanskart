@@ -36,13 +36,16 @@ export const CollectionsPage: React.FC = () => {
     currentUser,
     userRole,
     setActiveCategory,
+    collections: contextCollections,
+    categories: cmsCategories,
+    refreshSiteBundle,
   } = useApp();
 
   const isMaster = (currentUser?.email || '').trim().toLowerCase() === 'ssumollah@gmail.com' || userRole === 'master_admin';
   const isAdmin = userRole === 'admin' || userRole === 'master_admin' || isMaster;
 
   // Collections state
-  const [collections, setCollections] = useState<CollectionItem[]>([]);
+  const [collections, setCollections] = useState<CollectionItem[]>(contextCollections || []);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [selectedColId, setSelectedColId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -57,6 +60,8 @@ export const CollectionsPage: React.FC = () => {
   const [formDesc, setFormDesc] = useState<string>('');
   const [formPublished, setFormPublished] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [pendingDeleteCol, setPendingDeleteCol] = useState<CollectionItem | null>(null);
+  const [isDeletingCol, setIsDeletingCol] = useState<boolean>(false);
 
   // Load collections from Supabase
   const loadCollections = async () => {
@@ -74,19 +79,27 @@ export const CollectionsPage: React.FC = () => {
   };
 
   useEffect(() => {
+    if (Array.isArray(contextCollections) && contextCollections.length > 0 && collections.length === 0) {
+      setCollections(contextCollections);
+    }
+  }, [contextCollections]);
+
+  useEffect(() => {
     loadCollections();
   }, []);
 
-  // Distinct categories from actual products for dropdown
+  // Distinct categories from CMS & actual products for dropdown
   const availableCategories = useMemo(() => {
     const cats = new Set<string>();
+    (cmsCategories || []).forEach((c) => {
+      if (c.isActive !== false && c.name) cats.add(c.name.trim());
+    });
     products.forEach((p) => {
       if (p.category) cats.add(p.category.trim());
     });
-    // Add default fallbacks
     ['Crochet', 'Crochet Bouquet', 'Clay Crafts', 'Other Crafts', 'Paintings', 'Accessories', 'Keychains'].forEach((c) => cats.add(c));
     return Array.from(cats);
-  }, [products]);
+  }, [products, cmsCategories]);
 
   // Helper: Match products to a collection
   const getProductsForCollection = (col: CollectionItem): Product[] => {
@@ -196,6 +209,7 @@ export const CollectionsPage: React.FC = () => {
 
       if (result.success && result.collections) {
         setCollections(result.collections);
+        refreshSiteBundle().catch(() => {});
         setIsModalOpen(false);
         showToast(
           modalMode === 'create' ? 'Collection created and saved to database!' : 'Collection updated!',
@@ -211,21 +225,28 @@ export const CollectionsPage: React.FC = () => {
     }
   };
 
-  const handleDelete = async (col: CollectionItem) => {
+  const handleDelete = (col: CollectionItem) => {
     if (!col.id) return;
-    const confirm = window.confirm(`Permanently remove collection "${col.title}"?`);
-    if (!confirm) return;
+    setPendingDeleteCol(col);
+  };
 
+  const confirmDeleteCollection = async () => {
+    if (!pendingDeleteCol?.id) return;
+    setIsDeletingCol(true);
     try {
-      const result = await deleteCollection(col.id, currentUser?.email);
+      const result = await deleteCollection(pendingDeleteCol.id, currentUser?.email);
       if (result.success && result.collections) {
         setCollections(result.collections);
-        showToast(`Collection "${col.title}" deleted.`, 'check-circle');
+        refreshSiteBundle().catch(() => {});
+        showToast(`Collection "${pendingDeleteCol.title}" deleted.`, 'check-circle');
+        setPendingDeleteCol(null);
       } else {
         showToast(result.error || 'Failed to delete collection.', 'alert-circle');
       }
     } catch (err: any) {
       showToast(err.message || 'Error deleting collection.', 'alert-circle');
+    } finally {
+      setIsDeletingCol(false);
     }
   };
 
@@ -237,6 +258,7 @@ export const CollectionsPage: React.FC = () => {
       const result = await togglePublishCollection(col.id, nextState, currentUser?.email);
       if (result.success && result.collections) {
         setCollections(result.collections);
+        refreshSiteBundle().catch(() => {});
         showToast(
           nextState ? `"${col.title}" published to live storefront!` : `"${col.title}" moved to draft status.`,
           'sparkles'
@@ -720,6 +742,40 @@ export const CollectionsPage: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* In-app Delete Confirmation Modal */}
+      {pendingDeleteCol && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-[#e7e0d8] space-y-4">
+            <h3 className="text-lg font-black text-[#1E293B]">Delete Collection?</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Are you sure you want to permanently remove <strong>&ldquo;{pendingDeleteCol.title}&rdquo;</strong>? Products inside this collection will remain available in the marketplace.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteCol(null)}
+                disabled={isDeletingCol}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteCollection}
+                disabled={isDeletingCol}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer disabled:opacity-50"
+              >
+                {isDeletingCol ? 'Deleting...' : 'Delete Collection'}
+              </button>
+            </div>
           </div>
         </div>
       )}

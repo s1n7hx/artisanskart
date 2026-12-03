@@ -1,7 +1,8 @@
 import React, { useState, useRef } from 'react';
-import { Upload, Link as LinkIcon, Image as ImageIcon, X, Check, Loader2, Sparkles, Sliders, Crop } from 'lucide-react';
+import { Upload, Link as LinkIcon, Image as ImageIcon, X, Check, Loader2, Crop, FolderOpen } from 'lucide-react';
 import { processAndUploadImage } from '../services/supabase';
 import { ImageCropperModal } from './ImageCropperModal';
+import { MediaPickerModal } from './admin/MediaPickerModal';
 
 interface ImageUploaderProps {
   value: string;
@@ -11,6 +12,8 @@ interface ImageUploaderProps {
   className?: string;
   previewHeight?: string;
   placeholder?: string;
+  folder?: string;
+  showMediaLibrary?: boolean;
 }
 
 export const ImageUploader: React.FC<ImageUploaderProps> = ({
@@ -21,6 +24,8 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
   className = '',
   previewHeight = 'h-40',
   placeholder = 'https://images.pexels.com/...',
+  folder = 'general',
+  showMediaLibrary = true,
 }) => {
   const isDataUrl = value?.startsWith('data:') || value?.startsWith('blob:');
   const [mode, setMode] = useState<'device' | 'url'>(isDataUrl ? 'device' : 'url');
@@ -30,13 +35,27 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Cropper modal state
+  // Cropper & Media Picker modal state
   const [rawImageForCrop, setRawImageForCrop] = useState<string | null>(null);
   const [isCropperOpen, setIsCropperOpen] = useState(false);
+  const [isMediaPickerOpen, setIsMediaPickerOpen] = useState(false);
 
   const handleFileSelected = (file: File) => {
     if (!file.type.startsWith('image/')) {
-      setErrorMsg('Please select a valid image file (JPEG, PNG, WebP, GIF).');
+      setErrorMsg('Please select a valid image file (JPEG, PNG, WebP, GIF, SVG).');
+      return;
+    }
+
+    if (file.type === 'image/svg+xml' || file.type === 'image/x-icon' || file.type === 'image/vnd.microsoft.icon') {
+      setIsProcessing(true);
+      setErrorMsg(null);
+      processAndUploadImage(file, 'cms-assets', folder)
+        .then((permanentUrl) => {
+          onChange(permanentUrl);
+          setUrlInput(permanentUrl.startsWith('http') ? permanentUrl : '');
+        })
+        .catch((err: any) => setErrorMsg(err.message || 'Upload failed.'))
+        .finally(() => setIsProcessing(false));
       return;
     }
 
@@ -62,9 +81,12 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       const blob = await res.blob();
       const croppedFile = new File([blob], `cropped_image_${Date.now()}.jpg`, { type: 'image/jpeg' });
 
-      // Upload optimized cropped image to Supabase Storage bucket
-      const permanentUrl = await processAndUploadImage(croppedFile);
+      // Upload optimized cropped image to Supabase Storage / Media Library
+      const permanentUrl = await processAndUploadImage(croppedFile, 'cms-assets', folder);
       onChange(permanentUrl);
+      if (permanentUrl.startsWith('http')) {
+        setUrlInput(permanentUrl);
+      }
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to upload cropped image.');
     } finally {
@@ -121,38 +143,51 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
   return (
     <div className={`space-y-3 ${className}`}>
       {label && (
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <label className="block text-xs font-bold text-slate-700">{label}</label>
           {helperText && <span className="text-[11px] text-slate-400">{helperText}</span>}
         </div>
       )}
 
       {/* Mode Selection Tabs */}
-      <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl w-fit border border-slate-200 text-xs font-bold">
-        <button
-          type="button"
-          onClick={() => setMode('device')}
-          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition cursor-pointer ${
-            mode === 'device'
-              ? 'bg-white text-[#C85A32] shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <Upload className="w-3.5 h-3.5" />
-          <span>Upload &amp; Crop</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode('url')}
-          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition cursor-pointer ${
-            mode === 'url'
-              ? 'bg-white text-[#C85A32] shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <LinkIcon className="w-3.5 h-3.5" />
-          <span>Paste Image Link</span>
-        </button>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-fit border border-slate-200 text-xs font-bold">
+          <button
+            type="button"
+            onClick={() => setMode('device')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition cursor-pointer ${
+              mode === 'device'
+                ? 'bg-white text-[#C85A32] shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Upload &amp; Crop</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('url')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition cursor-pointer ${
+              mode === 'url'
+                ? 'bg-white text-[#C85A32] shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <LinkIcon className="w-3.5 h-3.5" />
+            <span>Paste Link</span>
+          </button>
+        </div>
+
+        {showMediaLibrary && (
+          <button
+            type="button"
+            onClick={() => setIsMediaPickerOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#e7e0d8] bg-white hover:border-[#C85A32] text-xs font-bold text-slate-700 hover:text-[#C85A32] transition cursor-pointer"
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            <span>Media Library</span>
+          </button>
+        )}
       </div>
 
       {/* Mode 1: Device Upload & Crop Dropzone */}
@@ -180,7 +215,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
             {isProcessing ? (
               <div className="flex flex-col items-center justify-center py-3 space-y-2 text-[#C85A32]">
                 <Loader2 className="w-6 h-6 animate-spin" />
-                <span className="text-xs font-bold">Optimizing &amp; uploading cropped image...</span>
+                <span className="text-xs font-bold">Optimizing &amp; uploading image...</span>
               </div>
             ) : (
               <div className="flex flex-col items-center justify-center py-2 space-y-2">
@@ -191,7 +226,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
                   Click to upload &amp; crop <span className="font-normal text-slate-500">or drag &amp; drop</span>
                 </div>
                 <p className="text-[11px] text-slate-400">
-                  Supports JPG, PNG, WEBP • Opens cropper with 1:1, 4:5, 3:4 aspect ratios &amp; zoom
+                  Supports JPG, PNG, WEBP, SVG • Opens cropper with aspect ratios &amp; zoom
                 </p>
               </div>
             )}
@@ -233,7 +268,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
         </p>
       )}
 
-      {/* Live Preview Box with Clearly Visible Orange [ Crop Image ] Button */}
+      {/* Live Preview Box */}
       {value ? (
         <div className="relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 group shadow-xs">
           <div
@@ -328,6 +363,20 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
             setRawImageForCrop(null);
           }}
           onCropComplete={handleCropComplete}
+        />
+      )}
+
+      {/* Media Library Picker Modal */}
+      {showMediaLibrary && (
+        <MediaPickerModal
+          isOpen={isMediaPickerOpen}
+          onClose={() => setIsMediaPickerOpen(false)}
+          defaultFolder={folder}
+          onSelect={(url) => {
+            onChange(url);
+            setUrlInput(url);
+            setErrorMsg(null);
+          }}
         />
       )}
     </div>

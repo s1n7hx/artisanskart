@@ -23,7 +23,16 @@ export const Navbar: React.FC = () => {
     currentUser,
     userRole,
     setIsAuthModalOpen,
+    websiteSettings,
+    navigationLinks,
   } = useApp();
+
+  const headerLinks = React.useMemo(() => {
+    const enabled = (navigationLinks || [])
+      .filter((l) => l.location === 'header' && l.isEnabled !== false)
+      .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+    return enabled;
+  }, [navigationLinks]);
 
   const isMaster =
     (currentUser?.email || '').trim().toLowerCase() === 'ssumollah@gmail.com' ||
@@ -67,8 +76,27 @@ export const Navbar: React.FC = () => {
         : 'bg-white border border-[#e7e0d8] text-[#1E293B] hover:border-[#C85A32]'
     }`;
 
+  const brandName = websiteSettings?.siteName || 'ArtisansKart';
+  const brandLogo =
+    websiteSettings?.logoUrl || '/assets/aistudio/Elegant_Copper_Ribbon_Monogram_A_be868c52.png';
+  const brandTagline = websiteSettings?.tagline || 'Handmade by Independent Creators';
+  const announcement = websiteSettings?.announcementBar;
+
   return (
     <header className="sticky top-0 z-50 glass-panel border-t-0 border-x-0 border-b border-[#e7e0d8]/80 w-full max-w-[100vw]">
+      {announcement?.enabled && announcement.message && (
+        <div className="bg-[#1E293B] text-white text-xs py-2 px-4 text-center flex items-center justify-center gap-2 flex-wrap">
+          <span className="font-medium">{announcement.message}</span>
+          {announcement.linkPath && announcement.linkLabel && (
+            <NavLink
+              to={announcement.linkPath}
+              className="underline font-bold text-[#E6A373] hover:text-white transition"
+            >
+              {announcement.linkLabel}
+            </NavLink>
+          )}
+        </div>
+      )}
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4 min-w-0">
         {/* Zone 1: Brand Wordmark */}
         <NavLink
@@ -77,41 +105,36 @@ export const Navbar: React.FC = () => {
         >
           <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full overflow-hidden bg-white border border-[#e7e0d8] flex items-center justify-center shrink-0">
             <img
-              src="/assets/aistudio/Elegant_Copper_Ribbon_Monogram_A_be868c52.png"
-              alt="ArtisansKart"
+              src={brandLogo}
+              alt={brandName}
               className="w-full h-full object-cover"
             />
           </div>
           <div className="leading-none min-w-0">
             <span className="font-black text-base sm:text-xl tracking-tight text-[#1E293B] block truncate">
-              ArtisansKart<span className="text-[#C85A32]">.in</span>
+              {brandName}
+              {!brandName.toLowerCase().includes('.in') && <span className="text-[#C85A32]">.in</span>}
             </span>
-            <span className="hidden xl:block text-[10px] text-slate-500 font-medium tracking-wide mt-0.5">
-              Handmade by Independent Creators
+            <span className="hidden xl:block text-[10px] text-slate-500 font-medium tracking-wide mt-0.5 truncate max-w-[200px]">
+              {brandTagline}
             </span>
           </div>
         </NavLink>
 
         {/* Zone 2: Desktop Navigation */}
         <nav className="hidden lg:flex items-center gap-1 shrink-0" aria-label="Main navigation">
-          <NavLink to="/marketplace" className={navLinkClass}>
-            Marketplace
-          </NavLink>
-          <NavLink to="/collections" className={navLinkClass}>
-            Collections
-          </NavLink>
-          <NavLink to="/makers" className={navLinkClass}>
-            Makers
-          </NavLink>
-          <NavLink to="/about" className={navLinkClass}>
-            About Us
-          </NavLink>
-          <NavLink to="/how-it-works" className={navLinkClass}>
-            How It Works
-          </NavLink>
-          <NavLink to="/track" className={navLinkClass}>
-            Track Order
-          </NavLink>
+          {headerLinks
+            .filter((l) => l.path !== '/')
+            .map((link) => (
+              <NavLink key={link.id} to={link.path} className={navLinkClass}>
+                {link.label}
+              </NavLink>
+            ))}
+          {!headerLinks.some((l) => l.path === '/track') && (
+            <NavLink to="/track" className={navLinkClass}>
+              Track Order
+            </NavLink>
+          )}
           {(userRole === 'maker' || hasAdminAccess) && (
             <NavLink to="/maker" className={navLinkClass}>
               Maker Portal
@@ -140,7 +163,7 @@ export const Navbar: React.FC = () => {
             />
           </div>
 
-          {/* Saved Wishlist Quick Filter Link (shown on sm+ in header; accessible inside menu on small phones to prevent overflow) */}
+          {/* Saved Wishlist Quick Filter Link */}
           <button
             type="button"
             onClick={() => navigate('/marketplace?saved=true')}
@@ -239,30 +262,27 @@ export const Navbar: React.FC = () => {
             className="lg:hidden relative z-50 border-t border-[#e7e0d8] bg-[#FAF9F6] px-4 py-5 shadow-2xl max-h-[82vh] overflow-y-auto space-y-3 page-enter"
           >
             <div className="grid grid-cols-2 gap-2.5">
-            <NavLink to="/" end onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
-              <span>Home</span>
-            </NavLink>
-            <NavLink to="/marketplace" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
-              <span>Marketplace</span>
-            </NavLink>
-            <NavLink to="/collections" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
-              <span>Collections</span>
-            </NavLink>
-            <NavLink to="/makers" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
-              <span>Makers</span>
-            </NavLink>
-            <NavLink to="/about" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
-              <span>About Us</span>
-            </NavLink>
-            <NavLink to="/how-it-works" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
-              <span>How It Works</span>
-            </NavLink>
-            <NavLink to="/track" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
-              <span>Track Order</span>
-            </NavLink>
-            <NavLink to="/contact" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
-              <span>Contact</span>
-            </NavLink>
+            {headerLinks.map((link) => (
+              <NavLink
+                key={link.id}
+                to={link.path}
+                end={link.path === '/'}
+                onClick={() => setMobileMenuOpen(false)}
+                className={mobileNavLinkClass}
+              >
+                <span className="truncate">{link.label}</span>
+              </NavLink>
+            ))}
+            {!headerLinks.some((l) => l.path === '/track') && (
+              <NavLink to="/track" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
+                <span>Track Order</span>
+              </NavLink>
+            )}
+            {!headerLinks.some((l) => l.path === '/contact') && (
+              <NavLink to="/contact" onClick={() => setMobileMenuOpen(false)} className={mobileNavLinkClass}>
+                <span>Contact</span>
+              </NavLink>
+            )}
             <button
               type="button"
               onClick={() => {

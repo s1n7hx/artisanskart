@@ -72,7 +72,13 @@ export const ProductDetailPage: React.FC = () => {
     updateProduct,
     toggleWishlist,
     isWishlisted: checkIsWishlisted,
+    websiteSettings,
   } = useApp();
+
+  const currencySymbol = websiteSettings?.currencySymbol || '₹';
+  const packagingFee = websiteSettings?.packagingFee ?? 30;
+  const shippingFee = websiteSettings?.shippingFee ?? 49;
+  const freeShippingThreshold = websiteSettings?.freeShippingThreshold ?? 499;
 
   // Find target product
   const product = useMemo(() => {
@@ -405,7 +411,7 @@ export const ProductDetailPage: React.FC = () => {
     }
   };
 
-  const formatINR = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
+  const formatINR = (n: number) => `${currencySymbol}${Math.round(n).toLocaleString('en-IN')}`;
 
   const scrollToReviews = () => {
     setActiveTab('reviews');
@@ -583,11 +589,12 @@ export const ProductDetailPage: React.FC = () => {
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-12">
       <SEO
-        title={`${product.title} — Handmade ${product.category || 'Craft'} by ${product.maker || 'Artisan'}`}
+        title={product.seoTitle || `${product.title} — Handmade ${product.category || 'Craft'} by ${product.maker || 'Artisan'}`}
         description={
-          product.description
+          product.seoDescription ||
+          (product.description
             ? `${product.description.slice(0, 140)}... Buy authentic handmade crafts directly from independent Indian artisans on ArtisansKart.`
-            : `Buy ${product.title} handmade by ${product.maker || 'independent artisans'} in India on ArtisansKart. Authentic handcrafted ${product.category || 'gifts and home decor'} with pan-India delivery.`
+            : `Buy ${product.title} handmade by ${product.maker || 'independent artisans'} in India on ArtisansKart. Authentic handcrafted ${product.category || 'gifts and home decor'} with pan-India delivery.`)
         }
         canonicalPath={`/product/${product.slug || product.id}`}
         ogImage={galleryImages[0] || product.image}
@@ -1012,6 +1019,13 @@ export const ProductDetailPage: React.FC = () => {
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
+                ) : publicMaker?.hidePhoto && publicMaker.studioLogoUrl ? (
+                  <img
+                    src={publicMaker.studioLogoUrl}
+                    alt={publicMaker.studio || product.maker}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
                 ) : (
                   product.maker
                     .split(' ')
@@ -1130,7 +1144,7 @@ export const ProductDetailPage: React.FC = () => {
             </div>
             <div className="flex items-center gap-2 p-2.5 rounded-xl bg-[#FAF9F6] border border-[#e7e0d8]">
               <Truck className="w-4 h-4 text-[#C85A32] shrink-0" />
-              <span className="leading-tight font-medium">Free Ship &gt; ₹499</span>
+              <span className="leading-tight font-medium">Free Ship &gt; {currencySymbol}{freeShippingThreshold}</span>
             </div>
             <div className="flex items-center gap-2 p-2.5 rounded-xl bg-[#FAF9F6] border border-[#e7e0d8]">
               <Leaf className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -1185,7 +1199,7 @@ export const ProductDetailPage: React.FC = () => {
                 </div>
 
                 <p className="text-[11px] text-slate-500 leading-relaxed">
-                  Under ArtisansKart's commercial framework, makers receive 90% of their agreed base price, subject to the finalized commercial agreement. Checkout totals add ₹30 protective packaging and ₹49 shipping (waived on orders over ₹499).
+                  Under ArtisansKart&apos;s commercial framework, makers receive {makerEarningPercent}% of their agreed base price, subject to the finalized commercial agreement. Checkout totals add {currencySymbol}{packagingFee} protective packaging and {currencySymbol}{shippingFee} shipping (waived on orders over {currencySymbol}{freeShippingThreshold}).
                 </p>
               </div>
             )}
@@ -1249,6 +1263,13 @@ export const ProductDetailPage: React.FC = () => {
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
+                  ) : publicMaker?.hidePhoto && publicMaker.studioLogoUrl ? (
+                    <img
+                      src={publicMaker.studioLogoUrl}
+                      alt={publicMaker.studio || product.maker}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
                   ) : (
                     product.maker[0]
                   )}
@@ -1257,7 +1278,7 @@ export const ProductDetailPage: React.FC = () => {
                   <h4 className="text-base font-black text-[#1E293B]">{product.maker}</h4>
                   <p className="text-xs text-slate-500">{product.school || 'Independent Craft Studio'}</p>
                   <p className="text-xs text-slate-600 pt-1">
-                    Verified independent creator on ArtisansKart. Under our commercial agreement framework, makers receive 90% of their agreed base price, supporting sustainable handmade craft production.
+                    Verified independent creator on ArtisansKart. Under our commercial agreement framework, makers receive {makerEarningPercent}% of their agreed base price, supporting sustainable handmade craft production.
                   </p>
                   <div className="pt-2">
                     <Link
@@ -1281,7 +1302,7 @@ export const ProductDetailPage: React.FC = () => {
                     <Truck className="w-4 h-4" /> Pan-India Courier Delivery
                   </h4>
                   <p className="text-xs text-slate-600">
-                    Prepared in 2–4 working days and dispatched via Delhivery, BlueDart, or India Post through NimbusPost. Shipping is ₹49 under ₹499 and FREE above ₹499.
+                    Prepared in 2–4 working days and dispatched via Delhivery, BlueDart, or India Post through NimbusPost. Shipping is {currencySymbol}{shippingFee} under {currencySymbol}{freeShippingThreshold} and FREE above {currencySymbol}{freeShippingThreshold}.
                   </p>
                 </div>
 
@@ -1290,7 +1311,7 @@ export const ProductDetailPage: React.FC = () => {
                     <PackageCheck className="w-4 h-4 text-emerald-600" /> Safe Transit Packaging
                   </h4>
                   <p className="text-xs text-slate-600">
-                    Wrapped with shock-resistant cushioning (₹30 packaging per physical order) and protected by free studio remake or refund against verified transit damage.{' '}
+                    Wrapped with shock-resistant cushioning ({currencySymbol}{packagingFee} packaging per physical order) and protected by free studio remake or refund against verified transit damage.{' '}
                     <Link to="/shipping-policy" className="text-[#C85A32] font-semibold hover:underline">
                       Read full shipping policy
                     </Link>

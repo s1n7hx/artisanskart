@@ -35,6 +35,13 @@ export interface Product {
   slug?: string;
   makerId?: string;
   featured?: boolean;
+  isPublished?: boolean;
+  visibility?: 'published' | 'hidden';
+  subcategory?: string;
+  collectionIds?: string[];
+  seoTitle?: string;
+  seoDescription?: string;
+  salesCount?: number;
   variants?: ProductVariant[];
   prepTimeDays?: number;
   originCity?: string;
@@ -278,17 +285,22 @@ export interface CartItem {
 export interface CollectionItem {
   id?: string;
   n?: string;
+  slug?: string;
   cat?: string;
   title: string;
   desc: string;
   category?: string;
   published?: boolean;
+  isFeaturedHome?: boolean;
   featuredImage?: string;
+  coverImage?: string;
   img1?: string;
   img2?: string;
   img3?: string;
   sortOrder?: number;
   productIds?: number[];
+  seoTitle?: string;
+  seoDescription?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -346,6 +358,27 @@ export interface AnimationSettings {
 export type UserRole = 'master_admin' | 'admin' | 'maker' | 'customer';
 export type UserStatus = 'approved' | 'pending' | 'rejected';
 
+export type AdminPermissionKey =
+  | 'overview'
+  | 'products'
+  | 'categories_collections'
+  | 'homepage'
+  | 'cms'
+  | 'makers'
+  | 'applications'
+  | 'orders'
+  | 'customers'
+  | 'reviews'
+  | 'promotions'
+  | 'shipping'
+  | 'payments'
+  | 'email_support'
+  | 'seo'
+  | 'media'
+  | 'settings'
+  | 'permissions'
+  | 'activity_logs';
+
 export interface UserAccount {
   id: string;
   email: string;
@@ -357,7 +390,188 @@ export interface UserAccount {
   grade?: string;
   bio?: string;
   payoutUpi?: string;
+  phone?: string;
+  studioLogoUrl?: string;
+  craftSpecialty?: string;
+  isActive?: boolean;
+  commissionPercent?: number | null;
+  hidePhoto?: boolean;
+  adminPermissions?: Record<string, boolean>;
+  isAuthorizedPreLogin?: boolean;
   createdAt?: string;
+}
+
+export interface CategoryItem {
+  id: string;
+  name: string;
+  slug: string;
+  description?: string;
+  imageUrl?: string;
+  isActive: boolean;
+  isFeatured: boolean;
+  sortOrder: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PromoBannerItem {
+  id: string;
+  badge?: string;
+  title: string;
+  subtitle: string;
+  ctaLabel: string;
+  ctaPath: string;
+  imageUrl?: string;
+  enabled: boolean;
+}
+
+export interface HomepageSectionConfig {
+  id: string;
+  title: string;
+  subtitle?: string;
+  enabled: boolean;
+  sortOrder: number;
+}
+
+export interface HomepageConfig {
+  hero: HeroContent;
+  promoBanners: PromoBannerItem[];
+  featuredCollectionIds: string[];
+  featuredProductIds: number[];
+  bestSellingProductIds: number[];
+  newArrivalProductIds: number[];
+  sections: HomepageSectionConfig[];
+  updatedAt?: string;
+}
+
+export interface NavigationLinkItem {
+  id: string;
+  location: 'header' | 'footer_shop' | 'footer_makers' | 'footer_support';
+  label: string;
+  path: string;
+  isExternal?: boolean;
+  isEnabled: boolean;
+  sortOrder: number;
+}
+
+export interface CmsPageContent {
+  heroBadge?: string;
+  heroTitle?: string;
+  heroSubtitle?: string;
+  bodyParagraphs?: string[];
+  highlights?: Array<{ title: string; description: string }>;
+  steps?: Array<{ n: string; title: string; description: string }>;
+  faqs?: Array<{ question: string; answer: string }>;
+  bannerImage?: string;
+  effectiveDate?: string;
+  contactHours?: string;
+  responseTime?: string;
+  supportNote?: string;
+}
+
+export interface CmsPageRecord {
+  slug: string;
+  title: string;
+  subtitle?: string;
+  content: CmsPageContent;
+  draftContent?: CmsPageContent;
+  isPublished: boolean;
+  seoTitle?: string;
+  seoDescription?: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export interface MediaAssetItem {
+  id: string;
+  bucket: string;
+  storagePath: string;
+  publicUrl: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  folder: string;
+  altText?: string;
+  uploadedBy?: string;
+  createdAt: string;
+}
+
+export interface CouponItem {
+  id: string;
+  code: string;
+  description?: string;
+  discountType: 'percentage' | 'flat' | 'token_1';
+  discountValue: number;
+  minOrderAmount: number;
+  maxDiscountAmount?: number | null;
+  waivePackaging?: boolean;
+  waiveShipping?: boolean;
+  isTestCoupon?: boolean;
+  isActive: boolean;
+  startDate?: string;
+  expiryDate?: string;
+  usageLimit?: number | null;
+  timesUsed?: number;
+  createdAt?: string;
+}
+
+export interface WebsiteSettings {
+  siteName: string;
+  tagline: string;
+  logoUrl: string;
+  faviconUrl: string;
+  supportEmail: string;
+  partnershipsEmail: string;
+  helplinePhone: string;
+  forwardingTargetEmail: string;
+  emailNotificationEnabled: boolean;
+  autoReplyEnabled: boolean;
+  socialLinks: {
+    instagram?: string;
+    facebook?: string;
+    youtube?: string;
+    pinterest?: string;
+    whatsapp?: string;
+  };
+  currencySymbol: string;
+  currencyCode: string;
+  shippingFee: number;
+  freeShippingThreshold: number;
+  packagingFee: number;
+  codEnabled: boolean;
+  razorpayDisplayEnabled: boolean;
+  announcementBar: {
+    enabled: boolean;
+    message: string;
+    linkLabel: string;
+    linkPath: string;
+  };
+  maintenanceMode: {
+    enabled: boolean;
+    message: string;
+  };
+  seo: {
+    defaultTitle: string;
+    defaultDescription: string;
+    defaultOgImage: string;
+    googleAnalyticsId: string;
+    googleSearchConsoleToken: string;
+    robotsAllowIndex: boolean;
+  };
+  updatedAt?: string;
+}
+
+export interface AdminActivityLogItem {
+  id: string;
+  actorId?: string;
+  actorEmail: string;
+  actorRole: string;
+  action: string;
+  entityType: string;
+  entityId?: string;
+  summary: string;
+  metadata?: Record<string, any>;
+  createdAt: string;
 }
 
 /**

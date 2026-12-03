@@ -114,13 +114,16 @@ export const MakerRouteGuard: React.FC<GuardProps> = ({ children }) => {
  * Permitted roles: admin, master_admin.
  */
 export const AdminRouteGuard: React.FC<GuardProps> = ({ children }) => {
-  const { currentUser, userRole } = useApp();
+  const { currentUser, userRole, userStatus } = useApp();
 
   if (!currentUser) {
     return <Navigate to="/login?redirect=/admin" replace />;
   }
 
-  if (userRole !== 'admin' && userRole !== 'master_admin') {
+  const isApprovedAdmin =
+    userRole === 'master_admin' || (userRole === 'admin' && userStatus === 'approved');
+
+  if (!isApprovedAdmin) {
     return (
       <div className="max-w-md mx-auto my-16 p-8 bg-white rounded-3xl border border-[#e7e0d8] shadow-sm text-center space-y-5">
         <div className="w-14 h-14 rounded-full bg-red-50 text-red-600 border border-red-200 flex items-center justify-center mx-auto">

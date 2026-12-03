@@ -112,8 +112,8 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
   const combined = `${rawH1} ${rawH2} ${rawH3}`.toLowerCase();
   const isLegacyHeadline =
     combined.includes('student') ||
-    combined.includes('crafted by') ||
-    combined.includes('loved by') ||
+    combined.includes('crafted by student') ||
+    combined.includes('loved by you') ||
     combined.includes('campus') ||
     combined.includes('school');
 
@@ -121,7 +121,6 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
     (text || '')
       .replace(/students?/gi, 'Creators')
       .replace(/crafted\s+by\s+students?,?/gi, 'Made by Creators.')
-      .replace(/crafted\s+by/gi, 'Made by')
       .replace(/loved\s+by\s+you\.?/gi, 'Chosen by You.')
       .replace(/campus/gi, 'Studio')
       .replace(/college/gi, 'Guild');

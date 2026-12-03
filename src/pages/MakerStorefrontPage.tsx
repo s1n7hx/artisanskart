@@ -33,7 +33,8 @@ const FALLBACK_CRAFT_SVG =
 export const MakerStorefrontPage: React.FC = () => {
   const { makerSlug } = useParams<{ makerSlug?: string }>();
   const navigate = useNavigate();
-  const { addToCart, toggleWishlist, isWishlisted, showToast } = useApp();
+  const { products, addToCart, toggleWishlist, isWishlisted, showToast, websiteSettings } = useApp();
+  const currencySymbol = websiteSettings?.currencySymbol || '₹';
 
   const [makers, setMakers] = useState<PublicMakerStorefront[]>([]);
   const [selectedMaker, setSelectedMaker] = useState<PublicMakerStorefront | null>(null);
@@ -83,9 +84,9 @@ export const MakerStorefrontPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [makerSlug]);
+  }, [makerSlug, products]);
 
-  const formatINR = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
+  const formatINR = (n: number) => `${currencySymbol}${Math.round(n).toLocaleString('en-IN')}`;
 
   const handleQuickAdd = (e: React.MouseEvent, id: number, title: string) => {
     e.stopPropagation();
@@ -224,6 +225,13 @@ export const MakerStorefrontPage: React.FC = () => {
                 <img
                   src={selectedMaker.avatarUrl}
                   alt={selectedMaker.name}
+                  className="w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover border-2 border-[#e7e0d8] shrink-0 shadow-xs"
+                  referrerPolicy="no-referrer"
+                />
+              ) : selectedMaker.hidePhoto && selectedMaker.studioLogoUrl ? (
+                <img
+                  src={selectedMaker.studioLogoUrl}
+                  alt={selectedMaker.studio || selectedMaker.name}
                   className="w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover border-2 border-[#e7e0d8] shrink-0 shadow-xs"
                   referrerPolicy="no-referrer"
                 />
@@ -567,6 +575,13 @@ export const MakerStorefrontPage: React.FC = () => {
                       <img
                         src={maker.avatarUrl}
                         alt={maker.name}
+                        className="w-11 h-11 rounded-full object-cover border border-[#e7e0d8] shrink-0"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : maker.hidePhoto && maker.studioLogoUrl ? (
+                      <img
+                        src={maker.studioLogoUrl}
+                        alt={maker.studio || maker.name}
                         className="w-11 h-11 rounded-full object-cover border border-[#e7e0d8] shrink-0"
                         referrerPolicy="no-referrer"
                       />

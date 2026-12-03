@@ -7,16 +7,23 @@ import { SEO } from '../components/SEO';
 
 export const HowItWorksPage: React.FC = () => {
   const navigate = useNavigate();
-  const { currentUser } = useApp();
+  const { currentUser, cmsPages, websiteSettings, makerEarningPercent } = useApp();
+  const cms = cmsPages?.['how-it-works'];
+  const content = cms?.content || {};
+  const currency = websiteSettings?.currencySymbol || '₹';
+  const packagingFee = websiteSettings?.packagingFee ?? 30;
+  const shippingFee = websiteSettings?.shippingFee ?? 49;
+  const freeShippingThreshold = websiteSettings?.freeShippingThreshold ?? 499;
+  const siteName = websiteSettings?.siteName || 'ArtisansKart';
 
-  const faqs = [
+  const defaultFaqs = [
     {
       q: 'How long does made-on-demand production take?',
       a: 'Because pieces are handcrafted individually by independent artisans, studio preparation typically takes 2 to 4 working days before dispatch. You can track live crafting and courier milestones anytime using your Order Number.',
     },
     {
-      q: 'How are makers compensated on ArtisansKart?',
-      a: 'Under our transparent commercial policy, makers receive 90% of their agreed base price, subject to the finalized commercial agreement. Customer retail prices account for platform margin, ₹30 protective packaging, ₹49 shipping (free over ₹499), and gateway/promo costs.',
+      q: `How are makers compensated on ${siteName}?`,
+      a: `Under our transparent commercial policy, makers receive ${makerEarningPercent || 90}% of their agreed base price, subject to the finalized commercial agreement. Customer retail prices account for platform margin, ${currency}${packagingFee} protective packaging, ${currency}${shippingFee} shipping (free over ${currency}${freeShippingThreshold}), and gateway/promo costs.`,
     },
     {
       q: 'What happens if a ceramic or delicate craft arrives damaged?',
@@ -24,15 +31,34 @@ export const HowItWorksPage: React.FC = () => {
     },
     {
       q: 'How does shipping and order tracking work?',
-      a: 'All orders ship via NimbusPost courier partners (Delhivery, BlueDart, India Post). Shipping is ₹49 on orders up to ₹499 and free on orders above ₹499.',
+      a: `All orders ship via NimbusPost courier partners (Delhivery, BlueDart, India Post). Shipping is ${currency}${shippingFee} on orders up to ${currency}${freeShippingThreshold} and free on orders above ${currency}${freeShippingThreshold}.`,
     },
   ];
+
+  const steps =
+    content.steps && content.steps.length > 0
+      ? content.steps.map((s, idx) => ({ n: s.n || `0${idx + 1}`, t: s.title, d: s.description }))
+      : HOW_IT_WORKS;
+  const faqs =
+    content.faqs && content.faqs.length > 0
+      ? content.faqs.map((f) => ({ q: f.question, a: f.answer }))
+      : defaultFaqs;
+
+  const heroBadge = content.heroBadge || 'Transparent Process';
+  const heroTitle = content.heroTitle || cms?.title || 'How It Works';
+  const heroSubtitle =
+    content.heroSubtitle ||
+    cms?.subtitle ||
+    "From the creator's workbench to your doorstep — the journey behind every handcrafted order.";
 
   return (
     <div className="space-y-16 md:space-y-20 py-8">
       <SEO
-        title="How It Works — Handcrafted From Studio to Doorstep | ArtisansKart"
-        description="Learn how ArtisansKart works. From individual Indian maker studios to protective packaging and pan-India courier delivery."
+        title={cms?.seoTitle || `How It Works — Handcrafted From Studio to Doorstep | ${siteName}`}
+        description={
+          cms?.seoDescription ||
+          `Learn how ${siteName} works. From individual Indian maker studios to protective packaging and pan-India courier delivery.`
+        }
         canonicalPath="/how-it-works"
         breadcrumbs={[
           { name: 'Home', path: '/' },
@@ -43,16 +69,16 @@ export const HowItWorksPage: React.FC = () => {
       {/* Classic Bold Uppercase Header */}
       <section className="max-w-4xl mx-auto px-4 md:px-8 text-center pt-6">
         <span className="inline-block badge-sage px-4 py-1 rounded-full text-xs font-semibold uppercase tracking-widest">
-          Transparent Process
+          {heroBadge}
         </span>
         <h1
           className="font-black uppercase text-[#1E293B] mt-3 tracking-tight"
           style={{ fontSize: 'clamp(2.25rem, 7vw, 4.5rem)', lineHeight: 0.98 }}
         >
-          How It Works
+          {heroTitle}
         </h1>
         <p className="text-slate-600 text-base md:text-lg max-w-2xl mx-auto mt-4 leading-relaxed">
-          From the creator&apos;s workbench to your doorstep — the 5-step journey behind every handcrafted order.
+          {heroSubtitle}
         </p>
       </section>
 
@@ -60,19 +86,19 @@ export const HowItWorksPage: React.FC = () => {
       <section className="max-w-5xl mx-auto px-4 md:px-8">
         <div className="bg-white rounded-[2.5rem] border border-[#e7e0d8] px-6 md:px-14 py-10 md:py-16 shadow-xs">
           <div className="divide-y divide-black/10">
-            {HOW_IT_WORKS.map((item) => (
-              <div key={item.n} className="flex flex-col sm:flex-row items-start gap-6 py-8 first:pt-0 last:pb-0">
+            {steps.map((item, idx) => (
+              <div key={`${item.n}-${idx}`} className="flex flex-col sm:flex-row items-start gap-6 py-8 first:pt-0 last:pb-0">
                 <span
                   className="font-black text-[#C85A32] shrink-0 select-none tabular-nums"
                   style={{ fontSize: 'clamp(2.5rem, 8vw, 84px)', lineHeight: 0.9 }}
                 >
-                  {item.n}
+                  {item.n || `0${idx + 1}`}
                 </span>
                 <div>
                   <h2 className="font-bold uppercase text-lg md:text-2xl mb-2 text-[#1E293B]">
                     {item.t}
                   </h2>
-                  <p className="text-slate-600 leading-relaxed max-w-xl text-sm md:text-base">
+                  <p className="text-slate-600 leading-relaxed max-w-xl text-sm md:text-base whitespace-pre-line">
                     {item.d}
                   </p>
                 </div>
@@ -100,7 +126,7 @@ export const HowItWorksPage: React.FC = () => {
                 <HelpCircle className="w-5 h-5 text-[#C85A32] shrink-0 mt-0.5" />
                 <span>{faq.q}</span>
               </h3>
-              <p className="text-slate-600 text-sm mt-3 ml-8 leading-relaxed">{faq.a}</p>
+              <p className="text-slate-600 text-sm mt-3 ml-8 leading-relaxed whitespace-pre-line">{faq.a}</p>
             </div>
           ))}
         </div>
@@ -113,7 +139,7 @@ export const HowItWorksPage: React.FC = () => {
             Ready to Explore Handmade Originals?
           </h2>
           <p className="text-slate-600 text-sm max-w-lg mx-auto mb-6">
-            Shop curated crafts or apply to open your own independent maker storefront on ArtisansKart.
+            Shop curated crafts or apply to open your own independent maker storefront on {siteName}.
           </p>
           <div className="flex flex-wrap justify-center gap-3">
             <Link

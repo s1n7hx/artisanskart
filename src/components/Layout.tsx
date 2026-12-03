@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { Store, Hammer, ShieldCheck } from 'lucide-react';
+import { Hammer } from 'lucide-react';
 import { Navbar } from './Navbar';
 import { Footer } from './Footer';
 import { CartDrawer } from './CartDrawer';
@@ -31,12 +31,16 @@ export const Layout: React.FC = () => {
     confirmCheckout,
     currentUser,
     userRole,
+    websiteSettings,
   } = useApp();
 
   const location = useLocation();
   const navigate = useNavigate();
-  const isMakerPage = location.pathname.startsWith('/maker');
   const isAdminPage = location.pathname.startsWith('/admin');
+  const isAuthPage = location.pathname.startsWith('/login') || location.pathname.startsWith('/signin') || location.pathname.startsWith('/auth');
+  const isPrivileged = userRole === 'admin' || userRole === 'master_admin';
+  const showMaintenanceOverlay =
+    Boolean(websiteSettings?.maintenanceMode?.enabled) && !isAdminPage && !isAuthPage && !isPrivileged;
 
   // IntersectionObserver to smoothly trigger .fade-in on scroll and route changes
   useEffect(() => {
@@ -121,6 +125,41 @@ export const Layout: React.FC = () => {
       showToast(err.message || 'Could not submit application.', 'alert-circle');
     }
   };
+
+  if (showMaintenanceOverlay) {
+    return (
+      <div className="min-h-screen bg-[#FAF9F6] text-[#1E293B] flex flex-col items-center justify-center p-6 text-center space-y-6">
+        <div className="w-16 h-16 rounded-full bg-[#C85A32]/10 text-[#C85A32] flex items-center justify-center">
+          <Hammer className="w-8 h-8" />
+        </div>
+        <div className="max-w-md space-y-2">
+          <p className="text-xs font-extrabold uppercase tracking-widest text-[#C85A32]">
+            {websiteSettings?.siteName || 'ArtisansKart'} · Scheduled Studio Maintenance
+          </p>
+          <h1 className="text-3xl font-black text-[#1E293B]">We&apos;ll Be Right Back</h1>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            {websiteSettings?.maintenanceMode?.message ||
+              'ArtisansKart is undergoing scheduled maintenance. Please check back shortly.'}
+          </p>
+        </div>
+        <div className="flex flex-wrap justify-center gap-3 text-xs">
+          <a
+            href={`mailto:${websiteSettings?.supportEmail || 'hello@artisanskart.in'}`}
+            className="px-5 py-2.5 rounded-full bg-white border border-[#e7e0d8] font-bold text-slate-700 hover:border-[#C85A32] transition"
+          >
+            Contact {websiteSettings?.supportEmail || 'hello@artisanskart.in'}
+          </a>
+          <button
+            type="button"
+            onClick={() => navigate('/login?redirectTo=/admin')}
+            className="px-5 py-2.5 rounded-full bg-[#1E293B] text-white font-bold hover:bg-slate-800 transition cursor-pointer"
+          >
+            Admin Sign In
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#FAF9F6] text-[#1E293B] flex flex-col font-sans max-w-full overflow-x-clip">

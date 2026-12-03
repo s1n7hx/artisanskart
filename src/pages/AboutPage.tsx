@@ -3,13 +3,65 @@ import { Link } from 'react-router-dom';
 import { Heart, ShieldCheck, ArrowRight, Flower2, Scissors, Palette, Paintbrush, Gift } from 'lucide-react';
 import { SEO } from '../components/SEO';
 import { ABOUT_TEXT } from '../data';
+import { useApp } from '../context/AppContext';
 
 export const AboutPage: React.FC = () => {
+  const { cmsPages, websiteSettings, makerEarningPercent } = useApp();
+  const cms = cmsPages?.['about'];
+  const content = cms?.content || {};
+  const currency = websiteSettings?.currencySymbol || '₹';
+  const packagingFee = websiteSettings?.packagingFee ?? 30;
+  const shippingFee = websiteSettings?.shippingFee ?? 49;
+  const freeShippingThreshold = websiteSettings?.freeShippingThreshold ?? 499;
+  const siteName = websiteSettings?.siteName || 'ArtisansKart';
+
+  const heroBadge = content.heroBadge || 'Our Story & Purpose';
+  const heroTitle = content.heroTitle || cms?.title || 'About Us';
+  const heroSubtitle = content.heroSubtitle || cms?.subtitle || ABOUT_TEXT;
+
+  const defaultHighlights = [
+    {
+      title: `${makerEarningPercent || 90}% Agreed Base Price`,
+      description: `Makers receive ${makerEarningPercent || 90}% of their agreed base price, subject to the finalized commercial agreement. Storefront retail prices transparently include platform curation margin, ${currency}${packagingFee} protective packaging, ${currency}${shippingFee} courier shipping (waived over ${currency}${freeShippingThreshold}), and gateway fees.`,
+      badge: 'Clear payout accounting with zero hidden surprises.',
+    },
+    {
+      title: 'Independent Studio Showcase',
+      description: `Each verified creator gets a dedicated public studio profile and storefront on ${siteName} so buyers can discover the person and story behind every piece.`,
+      badge: 'Supporting independent artisans across India.',
+    },
+    {
+      title: 'Protected Shipping & Craft Quality',
+      description:
+        'Every order ships in shock-resistant protective wrapping through verified NimbusPost carriers, backed by free replacement or refund if damaged in transit.',
+      badge: 'Verified doorstep delivery across Indian PIN codes.',
+    },
+  ];
+
+  const highlights: Array<{ title: string; description: string; badge?: string }> =
+    content.highlights && content.highlights.length > 0
+      ? content.highlights.map((h, i) => ({
+          title: h.title,
+          description: h.description,
+          badge: defaultHighlights[i]?.badge,
+        }))
+      : defaultHighlights;
+
+  const pillarIcons = [Heart, Palette, ShieldCheck];
+  const pillarIconClasses = [
+    'bg-[#C85A32]/10 text-[#C85A32]',
+    'bg-[#8A9A86]/20 text-[#5c6a58]',
+    'bg-[#1E293B]/10 text-[#1E293B]',
+  ];
+
   return (
     <div className="space-y-16 md:space-y-20 py-8">
       <SEO
-        title="About Us — Empowering Independent Indian Artisans | ArtisansKart"
-        description="Learn about ArtisansKart, India's marketplace empowering independent makers, artisans, and craft studios with fair base-price earnings, direct patron connections, and sustainable commerce."
+        title={cms?.seoTitle || `About Us — Empowering Independent Indian Artisans | ${siteName}`}
+        description={
+          cms?.seoDescription ||
+          `Learn about ${siteName}, India's marketplace empowering independent makers, artisans, and craft studios with fair base-price earnings, direct patron connections, and sustainable commerce.`
+        }
         canonicalPath="/about"
         breadcrumbs={[
           { name: 'Home', path: '/' },
@@ -33,16 +85,16 @@ export const AboutPage: React.FC = () => {
         </div>
 
         <span className="inline-block badge-sage px-4 py-1 rounded-full text-xs font-semibold uppercase tracking-widest mb-4">
-          Our Story &amp; Purpose
+          {heroBadge}
         </span>
         <h1
           className="about-heading font-black uppercase leading-none tracking-tight"
           style={{ fontSize: 'clamp(2.5rem, 8vw, 5.5rem)' }}
         >
-          About Us
+          {heroTitle}
         </h1>
-        <p className="mt-6 max-w-2xl mx-auto font-medium leading-relaxed text-slate-600 text-base md:text-xl">
-          {ABOUT_TEXT}
+        <p className="mt-6 max-w-2xl mx-auto font-medium leading-relaxed text-slate-600 text-base md:text-xl whitespace-pre-line">
+          {heroSubtitle}
         </p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
           <Link
@@ -73,46 +125,39 @@ export const AboutPage: React.FC = () => {
         </div>
 
         <div className="grid md:grid-cols-3 gap-6">
-          <div className="bg-white rounded-3xl p-8 border border-[#e7e0d8] shadow-xs">
-            <div className="w-12 h-12 rounded-full bg-[#C85A32]/10 flex items-center justify-center text-[#C85A32] mb-5">
-              <Heart className="w-6 h-6" />
-            </div>
-            <h3 className="text-xl font-bold text-[#1E293B] mb-2.5">90% Agreed Base Price</h3>
-            <p className="text-slate-600 text-sm leading-relaxed mb-4">
-              Makers receive 90% of their agreed base price, subject to the finalized commercial agreement. Storefront retail prices transparently include platform curation margin, ₹30 protective packaging, ₹49 courier shipping (waived over ₹499), and gateway fees.
-            </p>
-            <div className="bg-[#FAF9F6] p-3 rounded-2xl text-xs font-semibold text-slate-700">
-              Clear payout accounting with zero hidden surprises.
-            </div>
-          </div>
-
-          <div className="bg-white rounded-3xl p-8 border border-[#e7e0d8] shadow-xs">
-            <div className="w-12 h-12 rounded-full bg-[#8A9A86]/20 flex items-center justify-center text-[#5c6a58] mb-5">
-              <Palette className="w-6 h-6" />
-            </div>
-            <h3 className="text-xl font-bold text-[#1E293B] mb-2.5">Independent Studio Showcase</h3>
-            <p className="text-slate-600 text-sm leading-relaxed mb-4">
-              Each verified creator gets a dedicated public studio profile and storefront on ArtisansKart so buyers can discover the person and story behind every piece.
-            </p>
-            <div className="bg-[#FAF9F6] p-3 rounded-2xl text-xs font-semibold text-slate-700">
-              Supporting independent artisans across India.
-            </div>
-          </div>
-
-          <div className="bg-white rounded-3xl p-8 border border-[#e7e0d8] shadow-xs">
-            <div className="w-12 h-12 rounded-full bg-[#1E293B]/10 flex items-center justify-center text-[#1E293B] mb-5">
-              <ShieldCheck className="w-6 h-6" />
-            </div>
-            <h3 className="text-xl font-bold text-[#1E293B] mb-2.5">Protected Shipping &amp; Craft Quality</h3>
-            <p className="text-slate-600 text-sm leading-relaxed mb-4">
-              Every order ships in shock-resistant protective wrapping through verified NimbusPost carriers, backed by free replacement or refund if damaged in transit.
-            </p>
-            <div className="bg-[#FAF9F6] p-3 rounded-2xl text-xs font-semibold text-slate-700">
-              Verified doorstep delivery across Indian PIN codes.
-            </div>
-          </div>
+          {highlights.map((pillar, idx) => {
+            const Icon = pillarIcons[idx % pillarIcons.length];
+            const colorCls = pillarIconClasses[idx % pillarIconClasses.length];
+            return (
+              <div key={`${pillar.title}-${idx}`} className="bg-white rounded-3xl p-8 border border-[#e7e0d8] shadow-xs">
+                <div className={`w-12 h-12 rounded-full ${colorCls} flex items-center justify-center mb-5`}>
+                  <Icon className="w-6 h-6" />
+                </div>
+                <h3 className="text-xl font-bold text-[#1E293B] mb-2.5">{pillar.title}</h3>
+                <p className="text-slate-600 text-sm leading-relaxed mb-4 whitespace-pre-line">
+                  {pillar.description}
+                </p>
+                {pillar.badge && (
+                  <div className="bg-[#FAF9F6] p-3 rounded-2xl text-xs font-semibold text-slate-700">
+                    {pillar.badge}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </section>
+
+      {/* Optional Body Paragraphs */}
+      {content.bodyParagraphs && content.bodyParagraphs.length > 0 && (
+        <section className="max-w-5xl mx-auto px-4 md:px-8 space-y-4">
+          {content.bodyParagraphs.map((para, idx) => (
+            <div key={idx} className="bg-white rounded-3xl p-6 md:p-8 border border-[#e7e0d8] shadow-xs">
+              <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">{para}</p>
+            </div>
+          ))}
+        </section>
+      )}
 
       {/* Bottom Action Section */}
       <section className="max-w-5xl mx-auto px-4 md:px-8 text-center pb-8">

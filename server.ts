@@ -14,6 +14,35 @@ import {
   getNimbusPostIntegrationStatus,
 } from './src/server/nimbuspost.js';
 import nodemailer from 'nodemailer';
+import {
+  ALL_ADMIN_PERMISSIONS,
+  DEFAULT_ADMIN_PERMISSIONS,
+  DEFAULT_HERO_DATA,
+  DEFAULT_WEBSITE_SETTINGS,
+  evaluateDynamicCoupon,
+  isMissingRelationError,
+  loadAdminAuditLogs,
+  loadAllCmsPages,
+  loadCategoriesList,
+  loadCollectionsList,
+  loadCouponsList,
+  loadHomepageConfig,
+  loadMediaAssets,
+  loadNavigationLinks,
+  loadWebsiteSettings,
+  readSettingKey,
+  recordAdminAuditLog,
+  recordMediaAsset,
+  saveCategoriesList,
+  saveCmsPageRecord,
+  saveCollectionsList,
+  saveCouponsList,
+  saveHomepageConfig,
+  saveNavigationLinks,
+  saveWebsiteSettings,
+  writeSettingKey,
+} from './src/server/cmsStore.js';
+import type { AdminPermissionKey } from './src/types.js';
 
 dotenv.config({ path: '.env.local', override: true });
 dotenv.config();
@@ -77,12 +106,13 @@ const supabaseAdmin: SupabaseClient = new Proxy({} as SupabaseClient, {
 // Body parsing with raw buffer capture for cryptographic webhook signature verification
 app.use(
   express.json({
+    limit: '16mb',
     verify: (req: any, _res, buf) => {
       req.rawBody = buf;
     },
   })
 );
-app.use(express.urlencoded({ extended: true }));
+app.use(express.urlencoded({ extended: true, limit: '16mb' }));
 
 // Canonical Domain 301 Redirection Middleware
 // Redirects legacy artisanskart.vercel.app and www.artisanskart.in to https://artisanskart.in
@@ -321,7 +351,7 @@ async function getOptionalAuthContext(req: Request): Promise<{ user: any; profil
 }
 
 // -------------------------------------------------------------
-// Security: Verify Master Admin Identity strictly via verified Bearer JWT
+// Security: Verify Master Admin & Granular Admin Permissions via Bearer JWT
 // -------------------------------------------------------------
 async function verifyMasterAdmin(req: Request): Promise<{ authorized: boolean; email: string }> {
   try {
@@ -335,6 +365,116 @@ async function verifyMasterAdmin(req: Request): Promise<{ authorized: boolean; e
   } catch {
     return { authorized: false, email: '' };
   }
+}
+
+async function loadAdminPermissionsMap(): Promise<Record<string, Record<string, boolean>>> {
+  return readSettingKey<Record<string, Record<string, boolean>>>(
+    supabaseReadClient,
+    'admin_permissions_v1',
+    {}
+  );
+}
+
+async function verifyAdminAccess(
+  req: Request,
+  requiredPermission?: AdminPermissionKey,
+  options?: { masterOnly?: boolean }
+): Promise<{
+  authorized: boolean;
+  statusCode: number;
+  error?: string;
+  user?: any;
+  profile?: any;
+  role: string;
+  email: string;
+}> {
+  let authContext: { user: any; profile: any };
+  try {
+    authContext = await getAuthenticatedUser(req);
+  } catch {
+    return {
+      authorized: false,
+      statusCode: 401,
+      error: 'Authentication required.',
+      role: 'anonymous',
+      email: '',
+    };
+  }
+
+  const email = String(authContext.user?.email || authContext.profile?.email || '').trim().toLowerCase();
+  const role = String(authContext.profile?.role || 'customer').trim().toLowerCase();
+  const isMaster = email === 'ssumollah@gmail.com' || role === 'master_admin';
+
+  if (isMaster) {
+    return {
+      authorized: true,
+      statusCode: 200,
+      user: authContext.user,
+      profile: { ...authContext.profile, role: 'master_admin' },
+      role: 'master_admin',
+      email,
+    };
+  }
+
+  if (options?.masterOnly) {
+    return {
+      authorized: false,
+      statusCode: 403,
+      error: 'Unauthorized: Master Admin access required.',
+      role,
+      email,
+    };
+  }
+
+  if (role !== 'admin') {
+    return {
+      authorized: false,
+      statusCode: 403,
+      error: 'Unauthorized: Admin privileges required.',
+      role,
+      email,
+    };
+  }
+
+  if (requiredPermission) {
+    let permsMap: Record<string, boolean> = { ...DEFAULT_ADMIN_PERMISSIONS };
+    try {
+      const { data: profPerms } = await supabaseReadClient
+        .from('profiles')
+        .select('admin_permissions')
+        .eq('id', authContext.user.id)
+        .maybeSingle();
+      if (profPerms?.admin_permissions && typeof profPerms.admin_permissions === 'object') {
+        permsMap = { ...permsMap, ...profPerms.admin_permissions };
+      }
+    } catch {}
+
+    const storedPerms = await loadAdminPermissionsMap();
+    if (storedPerms[authContext.user.id]) {
+      permsMap = { ...permsMap, ...storedPerms[authContext.user.id] };
+    } else if (email && storedPerms[email]) {
+      permsMap = { ...permsMap, ...storedPerms[email] };
+    }
+
+    if (!permsMap[requiredPermission]) {
+      return {
+        authorized: false,
+        statusCode: 403,
+        error: `Unauthorized: Missing admin permission (${requiredPermission}).`,
+        role,
+        email,
+      };
+    }
+  }
+
+  return {
+    authorized: true,
+    statusCode: 200,
+    user: authContext.user,
+    profile: authContext.profile,
+    role,
+    email,
+  };
 }
 
 // -------------------------------------------------------------
@@ -603,7 +743,6 @@ export async function resolveOrderItemsAndCommission(
 
       const unitPrice = Number.isFinite(resolvedPriceRaw) && resolvedPriceRaw >= 0 ? roundCurrency(resolvedPriceRaw) : 0;
       const subtotal = roundCurrency(unitPrice * qty);
-      const itemMakerShare = roundCurrency(subtotal * (makerEarningPercent / 100));
 
       const makerName = String(
         dbProd?.maker_name || staticFallback?.maker || item.makerName || item.maker || 'Independent Artisan'
@@ -619,6 +758,29 @@ export async function resolveOrderItemsAndCommission(
         makerId = await resolveMakerIdFromName(makerName, dbProducts);
       }
 
+      let effectiveMakerPercent = makerEarningPercent;
+      if (makerId) {
+        try {
+          const makerExt = await readSettingKey<Record<string, any>>(supabaseReadClient, 'maker_profiles_ext_v1', {});
+          const extPct = Number(makerExt?.[makerId]?.commissionPercent);
+          if (Number.isFinite(extPct) && extPct > 0 && extPct <= 95) {
+            effectiveMakerPercent = extPct;
+          } else {
+            const { data: mProf } = await supabaseReadClient
+              .from('profiles')
+              .select('commission_percent')
+              .eq('id', makerId)
+              .maybeSingle();
+            const dbPct = Number(mProf?.commission_percent);
+            if (Number.isFinite(dbPct) && dbPct > 0 && dbPct <= 95) {
+              effectiveMakerPercent = dbPct;
+            }
+          }
+        } catch {}
+      }
+
+      const itemMakerShare = roundCurrency(subtotal * (effectiveMakerPercent / 100));
+
       resolvedItems.push({
         productId: Number.isFinite(rawNumId) && rawNumId > 0 ? rawNumId : dbProd ? computeStableProductHash(dbProd.id) : 0,
         productUuid: dbProd?.id || candidateUuid || null,
@@ -630,7 +792,7 @@ export async function resolveOrderItemsAndCommission(
         subtotal,
         makerId,
         makerName,
-        makerEarningPercent,
+        makerEarningPercent: effectiveMakerPercent,
         makerShareAmount: itemMakerShare,
         productionStatus: String(item.productionStatus || 'pending'),
       });
@@ -1254,6 +1416,18 @@ export function evaluateCoupon(code: string, subtotal: number, userEmail?: strin
   };
 }
 
+export async function evaluateCouponAsync(code: string, subtotal: number): Promise<{
+  valid: boolean;
+  code: string;
+  discountAmount: number;
+  message: string;
+  waivedPackaging?: boolean;
+  waivedShipping?: boolean;
+}> {
+  const coupons = await loadCouponsList(supabaseReadClient);
+  return evaluateDynamicCoupon(code, subtotal, coupons);
+}
+
 // -------------------------------------------------------------
 // Helper: Server-Authoritative Product Resolution
 // Resolves item pricing and titles from memory catalog or Supabase DB
@@ -1326,18 +1500,19 @@ app.post('/api/checkout/validate-order', async (req: Request, res: Response) => 
 
     const breakdown = await resolveOrderItemsAndCommission(items);
     const itemsTotal = breakdown.itemsTotal;
+    const siteSettings = await loadWebsiteSettings(supabaseReadClient);
 
     // Secure server-authoritative coupon evaluation
-    const couponResult = couponCode ? evaluateCoupon(couponCode, itemsTotal, userEmail, userRole) : { valid: false, code: '', discountAmount: 0, message: '', waivedPackaging: false, waivedShipping: false };
+    const couponResult = couponCode ? await evaluateCouponAsync(couponCode, itemsTotal) : { valid: false, code: '', discountAmount: 0, message: '', waivedPackaging: false, waivedShipping: false };
     const discountAmount = couponResult.valid ? couponResult.discountAmount : 0;
 
-    // Fixed packaging fee (Flat ₹30 per order), waived if coupon specifies waivedPackaging
-    const FIXED_PACKAGING_FEE = 30;
+    // WebsiteSettings packaging & shipping fees
+    const FIXED_PACKAGING_FEE = Math.max(0, Number(siteSettings.packagingFee ?? 30));
     const packagingFee = couponResult.waivedPackaging ? 0 : FIXED_PACKAGING_FEE;
 
-    // Courier shipping fee validation, waived if coupon specifies waivedShipping
-    const isFreeDelivery = itemsTotal >= 499;
-    const actualCourierCost = 49;
+    const freeThreshold = Math.max(0, Number(siteSettings.freeShippingThreshold ?? 499));
+    const isFreeDelivery = freeThreshold > 0 && itemsTotal >= freeThreshold;
+    const actualCourierCost = Math.max(0, Number(siteSettings.shippingFee ?? 49));
     const rawShipping = isFreeDelivery
       ? 0
       : typeof shippingFee === 'number' && !isNaN(shippingFee) && shippingFee >= actualCourierCost
@@ -1562,13 +1737,19 @@ app.post('/api/payment/create-order', async (req: Request, res: Response) => {
     }
 
     const couponCode = String(body.couponCode || body.coupon || '').trim();
-    const couponResult = couponCode ? evaluateCoupon(couponCode, itemsTotal, body.userEmail, body.userRole) : { valid: false, code: '', discountAmount: 0, message: '', waivedPackaging: false, waivedShipping: false };
+    const [couponResult, siteSettings] = await Promise.all([
+      couponCode
+        ? evaluateCouponAsync(couponCode, itemsTotal)
+        : Promise.resolve({ valid: false, code: '', discountAmount: 0, message: '', waivedPackaging: false, waivedShipping: false }),
+      loadWebsiteSettings(supabaseReadClient),
+    ]);
     const discountAmount = couponResult.valid ? couponResult.discountAmount : 0;
 
-    const FIXED_PACKAGING_FEE = 30;
+    const FIXED_PACKAGING_FEE = Math.max(0, Number(siteSettings.packagingFee ?? 30));
     const packagingFee = couponResult.waivedPackaging ? 0 : FIXED_PACKAGING_FEE;
-    const isFreeDelivery = itemsTotal >= 499;
-    const actualCourierCost = 49;
+    const freeThreshold = Math.max(0, Number(siteSettings.freeShippingThreshold ?? 499));
+    const isFreeDelivery = freeThreshold > 0 && itemsTotal >= freeThreshold;
+    const actualCourierCost = Math.max(0, Number(siteSettings.shippingFee ?? 49));
     const customerShipping = isFreeDelivery
       ? 0
       : typeof body.shippingFee === 'number' && !isNaN(body.shippingFee) && body.shippingFee >= actualCourierCost
@@ -2231,16 +2412,18 @@ app.get('/api/debug/check-table', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/coupons/validate', (req: Request, res: Response) => {
+app.post('/api/coupons/validate', async (req: Request, res: Response) => {
   try {
-    const { code, subtotal, userEmail, userRole } = req.body;
+    const { code, subtotal } = req.body || {};
     const cleanSubtotal = Math.max(0, Number(subtotal) || 0);
 
-    const result = evaluateCoupon(code, cleanSubtotal, userEmail, userRole);
+    const result = await evaluateCouponAsync(code, cleanSubtotal);
     return res.json({
       valid: result.valid,
       code: result.code,
       discountAmount: result.discountAmount,
+      waivedPackaging: Boolean(result.waivedPackaging),
+      waivedShipping: Boolean(result.waivedShipping),
       message: result.message,
     });
   } catch (err: any) {
@@ -2254,22 +2437,27 @@ app.post('/api/coupons/validate', (req: Request, res: Response) => {
 // -------------------------------------------------------------
 app.post('/api/orders/calculate-total', async (req: Request, res: Response) => {
   try {
-    const { items, couponCode, userEmail, userRole } = req.body || {};
+    const { items, couponCode } = req.body || {};
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: 'Order must contain items.' });
     }
 
-    const breakdown = await resolveOrderItemsAndCommission(items);
+    const [breakdown, siteSettings] = await Promise.all([
+      resolveOrderItemsAndCommission(items),
+      loadWebsiteSettings(supabaseReadClient),
+    ]);
     const itemsTotal = breakdown.itemsTotal;
 
     const couponResult = couponCode
-      ? evaluateCoupon(couponCode, itemsTotal, userEmail, userRole)
+      ? await evaluateCouponAsync(couponCode, itemsTotal)
       : { valid: false, code: '', discountAmount: 0, message: '', waivedPackaging: false, waivedShipping: false };
     const discountAmount = couponResult.valid ? couponResult.discountAmount : 0;
 
-    const FIXED_PACKAGING_FEE = 30;
+    const FIXED_PACKAGING_FEE = Math.max(0, Number(siteSettings.packagingFee ?? 30));
     const packagingFee = couponResult.waivedPackaging ? 0 : FIXED_PACKAGING_FEE;
-    const rawShipping = itemsTotal >= 499 ? 0 : 49;
+    const freeThreshold = Math.max(0, Number(siteSettings.freeShippingThreshold ?? 499));
+    const baseShippingFee = Math.max(0, Number(siteSettings.shippingFee ?? 49));
+    const rawShipping = freeThreshold > 0 && itemsTotal >= freeThreshold ? 0 : baseShippingFee;
     const shippingFee = couponResult.waivedShipping ? 0 : rawShipping;
     const grandTotal = Math.max(0, itemsTotal + packagingFee + shippingFee - discountAmount);
 
@@ -2448,19 +2636,19 @@ app.post('/api/orders', async (req: Request, res: Response) => {
     }
 
     // Enforce server-authoritative pricing & coupon calculation on order submission
-    const breakdown = await resolveOrderItemsAndCommission(items);
+    const [breakdown, siteSettings] = await Promise.all([
+      resolveOrderItemsAndCommission(items),
+      loadWebsiteSettings(supabaseReadClient),
+    ]);
     const itemsTotal = breakdown.itemsTotal;
     const couponResult = orderData.couponCode
-      ? evaluateCoupon(
-          String(orderData.couponCode),
-          itemsTotal,
-          authContext?.user?.email || orderData.customerEmail,
-          authContext?.profile?.role
-        )
+      ? await evaluateCouponAsync(String(orderData.couponCode), itemsTotal)
       : { valid: false, code: '', discountAmount: 0, message: '', waivedPackaging: false, waivedShipping: false };
     const discountAmount = couponResult.valid ? couponResult.discountAmount : 0;
-    const packagingFee = couponResult.waivedPackaging ? 0 : 30;
-    const rawShipping = itemsTotal >= 499 ? 0 : 49;
+    const packagingFee = couponResult.waivedPackaging ? 0 : Math.max(0, Number(siteSettings.packagingFee ?? 30));
+    const freeThreshold = Math.max(0, Number(siteSettings.freeShippingThreshold ?? 499));
+    const baseShippingFee = Math.max(0, Number(siteSettings.shippingFee ?? 49));
+    const rawShipping = freeThreshold > 0 && itemsTotal >= freeThreshold ? 0 : baseShippingFee;
     const shippingFee = couponResult.waivedShipping ? 0 : rawShipping;
     const authoritativeGrandTotal = roundCurrency(Math.max(0, itemsTotal + packagingFee + shippingFee - discountAmount));
 
@@ -4810,17 +4998,11 @@ app.post('/api/admin/update-role', async (req: Request, res: Response) => {
 // GET /api/admin/users
 app.get('/api/admin/users', async (req: Request, res: Response) => {
   try {
-    const verification = await verifyMasterAdmin(req);
+    const verification = await verifyAdminAccess(req, 'permissions');
     if (!verification.authorized) {
-      try {
-        const { profile } = await getAuthenticatedUser(req);
-        if (profile?.email !== 'ssumollah@gmail.com' && profile?.role !== 'master_admin') {
-          return res.status(403).json({ error: 'Unauthorized: Master Admin access required.' });
-        }
-      } catch {
-        return res.status(403).json({ error: 'Unauthorized: Master Admin access required.' });
-      }
+      return res.status(verification.statusCode).json({ error: verification.error || 'Unauthorized: Admin access required.' });
     }
+    const storedPermsMap = await loadAdminPermissionsMap();
     // 1. Fetch real profiles from Supabase
     const { data: profiles, error } = await supabaseAdmin
       .from('profiles')
@@ -4832,7 +5014,16 @@ app.get('/api/admin/users', async (req: Request, res: Response) => {
     }
 
     const userList: any[] = (profiles || []).map((p: any) => {
-      const isMaster = (p.email || '').trim().toLowerCase() === 'ssumollah@gmail.com';
+      const emailLower = (p.email || '').trim().toLowerCase();
+      const isMaster = emailLower === 'ssumollah@gmail.com' || p.role === 'master_admin';
+      const perms = isMaster
+        ? ALL_ADMIN_PERMISSIONS.reduce((acc, k) => ({ ...acc, [k]: true }), {} as Record<string, boolean>)
+        : {
+            ...DEFAULT_ADMIN_PERMISSIONS,
+            ...(p.admin_permissions || {}),
+            ...(storedPermsMap[p.id] || {}),
+            ...(emailLower && storedPermsMap[emailLower] ? storedPermsMap[emailLower] : {}),
+          };
       return {
         id: p.id,
         email: p.email,
@@ -4842,6 +5033,11 @@ app.get('/api/admin/users', async (req: Request, res: Response) => {
         status: 'approved',
         school: p.school || (isMaster ? 'ArtisansKart Platform Headquarters' : ''),
         avatar_url: p.avatar_url,
+        phone: p.phone || '',
+        craftSpecialty: p.craft_specialty || '',
+        isActive: p.is_active !== false,
+        commissionPercent: p.commission_percent ?? null,
+        adminPermissions: perms,
         created_at: p.created_at,
         updated_at: p.updated_at,
       };
@@ -4864,6 +5060,7 @@ app.get('/api/admin/users', async (req: Request, res: Response) => {
           status: 'approved',
           school: item.school || 'Authorized Pre-Registration',
           isAuthorizedPreLogin: true,
+          adminPermissions: storedPermsMap[emailLower] || DEFAULT_ADMIN_PERMISSIONS,
           created_at: item.created_at,
           updated_at: item.updated_at,
         });
@@ -5071,20 +5268,19 @@ function mapDbRowToProduct(item: any): any {
   if (typeof item.id === 'number') {
     numericId = item.id;
   } else if (typeof item.id === 'string') {
-    let hash = 0;
-    for (let i = 0; i < item.id.length; i++) {
-      hash = (hash << 5) - hash + item.id.charCodeAt(i);
-      hash |= 0;
-    }
-    numericId = Math.abs(hash);
+    numericId = computeStableProductHash(item.id);
   }
+
+  const isPublished = item.is_published !== false && item.visibility !== 'hidden';
 
   return {
     id: numericId,
     uuid: item.id,
     title: item.title,
     category: item.category_name || item.category || 'Handicrafts',
+    subcategory: item.subcategory || '',
     price: Number(item.price || 0),
+    originalPrice: item.original_price != null ? Number(item.original_price) : undefined,
     rating: Number(item.rating || 0),
     reviews: Number(item.reviews_count || 0),
     maker: item.maker_name || 'Artisan Creator',
@@ -5093,18 +5289,39 @@ function mapDbRowToProduct(item: any): any {
     image: primary,
     images: allImages,
     stock: item.stock_status || 'In Stock • Made on Demand',
+    inStockCount: item.stock_quantity != null ? Number(item.stock_quantity) : undefined,
+    isMadeToOrder: item.is_made_to_order !== false,
+    featured: Boolean(item.is_featured),
+    isPublished,
+    visibility: isPublished ? 'published' : 'hidden',
+    collectionIds: Array.isArray(item.collection_ids) ? item.collection_ids : [],
+    seoTitle: item.seo_title || '',
+    seoDescription: item.seo_description || '',
+    materials: item.materials || '',
+    dimensions: item.dimensions || '',
+    weight: item.weight || '',
+    careInstructions: item.care_instructions || '',
+    prepTimeDays: item.prep_time_days != null ? Number(item.prep_time_days) : 3,
+    salesCount: Number(item.sales_count || 0),
     description: item.description || '',
     slug: item.slug,
-    makerId: item.maker_id,
+    makerId: item.maker_id || '',
     source: 'custom',
     createdAt: item.created_at,
     updatedAt: item.updated_at,
   };
 }
 
-// GET /api/products
-app.get('/api/products', async (_req: Request, res: Response) => {
+// GET /api/products (Cache-Control: no-store so admin updates reflect immediately sitewide)
+app.get('/api/products', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
+    let includeHidden = false;
+    if (req.query.includeHidden === '1' || req.query.includeHidden === 'true') {
+      const adminCheck = await verifyAdminAccess(req, 'products');
+      includeHidden = adminCheck.authorized;
+    }
+
     const { data, error } = await supabaseReadClient
       .from('products')
       .select('*')
@@ -5115,8 +5332,9 @@ app.get('/api/products', async (_req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: error.message, details: error.details, hint: error.hint });
     }
 
-    const mapped = (data || []).map(mapDbRowToProduct);
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=86400');
+    const rows = Array.isArray(data) ? data : [];
+    const filteredRows = includeHidden ? rows : rows.filter((r: any) => r.is_published !== false && r.visibility !== 'hidden');
+    const mapped = filteredRows.map(mapDbRowToProduct);
     return res.json({ success: true, count: mapped.length, products: mapped });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -5125,10 +5343,17 @@ app.get('/api/products', async (_req: Request, res: Response) => {
 
 // GET /api/products/:ref
 app.get('/api/products/:ref', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
     const cleanRef = String(req.params.ref || '').trim();
     if (!cleanRef) {
       return res.status(400).json({ success: false, error: 'Product reference is required.' });
+    }
+
+    let isAdminCaller = false;
+    const authCtx = await getOptionalAuthContext(req);
+    if (authCtx && ['admin', 'master_admin'].includes(String(authCtx.profile?.role || '').toLowerCase())) {
+      isAdminCaller = true;
     }
 
     const { data: allProds, error } = await supabaseReadClient
@@ -5148,7 +5373,9 @@ app.get('/api/products/:ref', async (req: Request, res: Response) => {
       });
 
       if (matched) {
-        res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=86400');
+        if (!isAdminCaller && (matched.is_published === false || matched.visibility === 'hidden')) {
+          return res.status(404).json({ success: false, error: 'Product is not published.' });
+        }
         return res.json({ success: true, product: mapDbRowToProduct(matched) });
       }
     }
@@ -5156,7 +5383,6 @@ app.get('/api/products/:ref', async (req: Request, res: Response) => {
     const numId = Number(cleanRef);
     if (!isNaN(numId) && SERVER_PRODUCT_CATALOG[numId]) {
       const cat = SERVER_PRODUCT_CATALOG[numId];
-      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=86400');
       return res.json({
         success: true,
         product: {
@@ -5177,29 +5403,25 @@ app.get('/api/products/:ref', async (req: Request, res: Response) => {
   }
 });
 
-// POST /api/products/save
+// POST /api/products/save (Resolves/clears maker_id properly on maker reassignment!)
 app.post(['/api/products/save', '/api/products/create', '/api/admin/save-product'], async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
-    const { user, profile } = await getAuthenticatedUser(req);
-    const isAdmin = ['admin', 'master_admin'].includes(profile?.role || '');
-
-    if (!isAdmin) {
-      return res.status(403).json({ success: false, error: 'Unauthorized.' });
+    const access = await verifyAdminAccess(req, 'products');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error || 'Unauthorized.' });
     }
     const product = req.body || {};
 
     const title = String(product.title || '').trim();
     if (!title) {
-      return res.status(400).json({
-        success: false,
-        error: 'Product title is required.',
-      });
+      return res.status(400).json({ success: false, error: 'Product title is required.' });
     }
 
     const price = Math.max(0, Number(product.price) || 0);
     const categoryName = String(product.category || product.category_name || 'Handicrafts').trim();
-    const makerName = String(product.maker || product.maker_name || 'Artisan Creator').trim();
-    const makerSchool = String(product.school || product.maker_school || 'Independent Studio').trim();
+    let makerName = String(product.maker || product.maker_name || 'Artisan Creator').trim();
+    let makerSchool = String(product.school || product.maker_school || 'Independent Studio').trim();
     const stockStatus = String(product.stock || product.stock_status || 'In Stock • Made on Demand').trim();
     const description = String(product.description || '').trim();
 
@@ -5212,39 +5434,89 @@ app.post(['/api/products/save', '/api/products/create', '/api/admin/save-product
     const primaryImage = String(product.image || product.image_url || rawImages[0] || '').trim();
     const galleryUrls = Array.from(new Set([primaryImage, ...rawImages].filter(Boolean)));
 
-    const cleanSlug = product.slug || title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || `craft-${Date.now()}`;
+    const cleanSlug =
+      String(product.slug || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/(^-|-$)/g, '') ||
+      title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') ||
+      `craft-${Date.now()}`;
 
+    // Authoritative maker_id resolution (fixes bug where changing maker kept old maker_id!)
     let validMakerId: string | null = null;
-    const rawMakerId = String(product.makerId || product.maker_id || '').trim();
+    const rawMakerId = product.makerId !== undefined ? String(product.makerId || '').trim() : String(product.maker_id || '').trim();
 
-    if (rawMakerId && rawMakerId.length === 36 && /^[0-9a-f-]{36}$/i.test(rawMakerId)) {
+    if (rawMakerId && isValidUuid(rawMakerId)) {
       validMakerId = rawMakerId;
     } else if (rawMakerId && rawMakerId.includes('@')) {
-      try {
-        const { data: prof } = await supabaseAdmin
-          .from('profiles')
-          .select('id')
-          .ilike('email', rawMakerId)
-          .maybeSingle();
-        if (prof?.id) {
-          validMakerId = prof.id;
-        }
-      } catch (e) {}
-
-      if (!validMakerId) {
+      const { data: prof } = await supabaseAdmin
+        .from('profiles')
+        .select('id, full_name, school')
+        .ilike('email', rawMakerId)
+        .maybeSingle();
+      if (prof?.id) {
+        validMakerId = prof.id;
+        if (!product.maker && prof.full_name) makerName = prof.full_name;
+        if (!product.school && prof.school) makerSchool = prof.school;
+      } else {
         try {
           const { data: usersData } = await supabaseAdmin.auth.admin.listUsers();
-          const found = usersData?.users?.find(
-            (u) => (u.email || '').toLowerCase() === rawMakerId.toLowerCase()
-          );
-          if (found?.id) {
-            validMakerId = found.id;
-          }
-        } catch (e) {}
+          const found = usersData?.users?.find((u) => (u.email || '').toLowerCase() === rawMakerId.toLowerCase());
+          if (found?.id) validMakerId = found.id;
+        } catch {}
+      }
+    } else if (rawMakerId.startsWith('auth_')) {
+      // Match against authorized_emails by ID to find email -> profile if user logged in
+      const authList = await getAuthorizedEmailsFromSupabase();
+      const matchedAuth = authList.find((a) => String(a.id) === rawMakerId);
+      if (matchedAuth?.email) {
+        const { data: prof } = await supabaseAdmin
+          .from('profiles')
+          .select('id, full_name, school')
+          .ilike('email', matchedAuth.email)
+          .maybeSingle();
+        if (prof?.id) validMakerId = prof.id;
+      }
+    } else if (!rawMakerId && makerName) {
+      // Attempt exact name match in profiles only if admin didn't pass an explicit unlinked custom maker
+      const { data: profByName } = await supabaseAdmin
+        .from('profiles')
+        .select('id, full_name, school')
+        .ilike('full_name', makerName)
+        .maybeSingle();
+      if (profByName?.id) {
+        validMakerId = profByName.id;
       }
     }
 
-    const payload: any = {
+    // If linked profile exists and studio was default, align studio display cleanly
+    if (validMakerId) {
+      try {
+        const { data: linkedProf } = await supabaseAdmin
+          .from('profiles')
+          .select('full_name, school')
+          .eq('id', validMakerId)
+          .maybeSingle();
+        if (linkedProf) {
+          if (!product.maker && linkedProf.full_name) makerName = linkedProf.full_name;
+          if ((!product.school || product.school === 'Independent Studio') && linkedProf.school) {
+            makerSchool = linkedProf.school;
+          }
+        }
+      } catch {}
+    }
+
+    const isPublished =
+      product.visibility === 'hidden'
+        ? false
+        : product.isPublished !== undefined
+        ? Boolean(product.isPublished)
+        : product.is_published !== undefined
+        ? Boolean(product.is_published)
+        : true;
+
+    const corePayload: any = {
       title,
       slug: cleanSlug,
       description,
@@ -5252,104 +5524,98 @@ app.post(['/api/products/save', '/api/products/create', '/api/admin/save-product
       category_name: categoryName,
       image_url: primaryImage,
       gallery_urls: galleryUrls,
+      maker_id: validMakerId, // ALWAYS explicitly set (null clears previous maker link!)
       maker_name: makerName,
       maker_school: makerSchool,
       stock_status: stockStatus,
       rating: Number(product.rating || 0),
       reviews_count: Number(product.reviews || product.reviews_count || 0),
-      is_published: true,
+      is_published: isPublished,
       updated_at: new Date().toISOString(),
     };
 
-    if (validMakerId) {
-      payload.maker_id = validMakerId;
-    }
+    const extendedPayload: any = {
+      ...corePayload,
+      subcategory: String(product.subcategory || '').trim() || null,
+      original_price: product.originalPrice != null && Number(product.originalPrice) > 0 ? Number(product.originalPrice) : null,
+      stock_quantity: product.inStockCount != null ? Math.max(0, Math.floor(Number(product.inStockCount))) : null,
+      is_made_to_order: product.isMadeToOrder !== undefined ? Boolean(product.isMadeToOrder) : true,
+      is_featured: Boolean(product.featured),
+      visibility: isPublished ? 'published' : 'hidden',
+      collection_ids: Array.isArray(product.collectionIds) ? product.collectionIds : [],
+      seo_title: String(product.seoTitle || '').trim() || null,
+      seo_description: String(product.seoDescription || '').trim() || null,
+      materials: String(product.materials || '').trim() || null,
+      dimensions: String(product.dimensions || '').trim() || null,
+      weight: String(product.weight || '').trim() || null,
+      care_instructions: String(product.careInstructions || '').trim() || null,
+      prep_time_days: product.prepTimeDays != null ? Math.max(1, Math.floor(Number(product.prepTimeDays))) : 3,
+    };
 
     let targetUuid: string | null = null;
-    if (product.uuid && typeof product.uuid === 'string' && product.uuid.length === 36) {
+    if (product.uuid && typeof product.uuid === 'string' && isValidUuid(product.uuid)) {
       targetUuid = product.uuid;
-    } else if (product.id && typeof product.id === 'string' && product.id.length === 36) {
+    } else if (product.id && typeof product.id === 'string' && isValidUuid(product.id)) {
       targetUuid = product.id;
     }
 
-    let resultData = null;
-
-    if (targetUuid) {
-      payload.id = targetUuid;
-      console.log(`📦 [Supabase Service Role] Updating existing product UUID: ${targetUuid}`);
-      const { data, error } = await supabaseAdmin
-        .from('products')
-        .upsert(payload)
-        .select();
-
-      if (error) {
-        console.error(`❌ [Supabase Product Upsert Error]: ${error.message} | Details: ${error.details} | Hint: ${error.hint}`);
-        return res.status(400).json({
-          success: false,
-          error: `Database save failed: ${error.message}`,
-          details: error.details,
-          hint: error.hint,
-          code: error.code,
-        });
+    const executeSave = async (payloadToWrite: any) => {
+      if (targetUuid) {
+        return supabaseAdmin
+          .from('products')
+          .upsert({ ...payloadToWrite, id: targetUuid })
+          .select();
       }
-      resultData = data;
-    } else {
       const { data: existingBySlug } = await supabaseAdmin
         .from('products')
         .select('id')
         .eq('slug', cleanSlug)
         .maybeSingle();
-
       if (existingBySlug?.id) {
-        payload.id = existingBySlug.id;
-        console.log(`📦 [Supabase Service Role] Updating existing product by slug match: ${cleanSlug} (UUID: ${existingBySlug.id})`);
-        const { data, error } = await supabaseAdmin
+        return supabaseAdmin
           .from('products')
-          .upsert(payload)
+          .upsert({ ...payloadToWrite, id: existingBySlug.id })
           .select();
-
-        if (error) {
-          console.error(`❌ [Supabase Product Upsert Error]: ${error.message} | Details: ${error.details} | Hint: ${error.hint}`);
-          return res.status(400).json({
-            success: false,
-            error: `Database save failed: ${error.message}`,
-            details: error.details,
-            hint: error.hint,
-            code: error.code,
-          });
-        }
-        resultData = data;
-      } else {
-        console.log(`✨ [Supabase Service Role] Inserting new product: "${title}"`);
-        payload.created_at = new Date().toISOString();
-        const { data, error } = await supabaseAdmin
-          .from('products')
-          .insert(payload)
-          .select();
-
-        if (error) {
-          console.error(`❌ [Supabase Product Insert Error]: ${error.message} | Details: ${error.details} | Hint: ${error.hint}`);
-          return res.status(400).json({
-            success: false,
-            error: `Database save failed: ${error.message}`,
-            details: error.details,
-            hint: error.hint,
-            code: error.code,
-          });
-        }
-        resultData = data;
       }
+      return supabaseAdmin
+        .from('products')
+        .insert({ ...payloadToWrite, created_at: new Date().toISOString() })
+        .select();
+    };
+
+    let { data: resultData, error: saveError } = await executeSave(extendedPayload);
+    if (saveError && isMissingRelationError(saveError)) {
+      console.warn('[Product Save] Retrying with core columns before SQL migration is applied:', saveError.message);
+      const retry = await executeSave(corePayload);
+      resultData = retry.data;
+      saveError = retry.error;
     }
 
-    if (!resultData || resultData.length === 0) {
-      return res.status(500).json({
+    if (saveError) {
+      return res.status(400).json({
         success: false,
-        error: 'Product was saved but no database record was returned.',
+        error: `Database save failed: ${saveError.message}`,
+        details: saveError.details,
+        hint: saveError.hint,
       });
     }
 
+    if (!resultData || resultData.length === 0) {
+      return res.status(500).json({ success: false, error: 'Product was saved but no database record was returned.' });
+    }
+
     const savedProduct = mapDbRowToProduct(resultData[0]);
-    console.log(`✅ [Product Saved Successfully] "${savedProduct.title}" (UUID: ${savedProduct.uuid})`);
+
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: targetUuid ? 'product.update' : 'product.create',
+      entityType: 'product',
+      entityId: savedProduct.uuid || String(savedProduct.id),
+      summary: `${targetUuid ? 'Updated' : 'Created'} product "${savedProduct.title}" (Maker: ${savedProduct.maker})`,
+      metadata: { makerId: savedProduct.makerId, price: savedProduct.price, visibility: savedProduct.visibility },
+    });
 
     return res.status(201).json({
       success: true,
@@ -5362,18 +5628,73 @@ app.post(['/api/products/save', '/api/products/create', '/api/admin/save-product
   }
 });
 
+// POST /api/admin/products/bulk
+app.post('/api/admin/products/bulk', async (req: Request, res: Response) => {
+  try {
+    const access = await verifyAdminAccess(req, 'products');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const { action, uuids, category, makerId, makerName, makerSchool } = req.body || {};
+    const targetIds: string[] = Array.isArray(uuids) ? uuids.filter((id) => isValidUuid(id)) : [];
+    if (targetIds.length === 0) {
+      return res.status(400).json({ success: false, error: 'Select at least one persisted product UUID.' });
+    }
+
+    const now = new Date().toISOString();
+    let error: any = null;
+
+    if (action === 'publish') {
+      ({ error } = await supabaseAdmin.from('products').update({ is_published: true, updated_at: now }).in('id', targetIds));
+    } else if (action === 'unpublish') {
+      ({ error } = await supabaseAdmin.from('products').update({ is_published: false, updated_at: now }).in('id', targetIds));
+    } else if (action === 'feature') {
+      ({ error } = await supabaseAdmin.from('products').update({ is_featured: true, updated_at: now }).in('id', targetIds));
+    } else if (action === 'unfeature') {
+      ({ error } = await supabaseAdmin.from('products').update({ is_featured: false, updated_at: now }).in('id', targetIds));
+    } else if (action === 'assign_category' && category) {
+      ({ error } = await supabaseAdmin.from('products').update({ category_name: String(category), updated_at: now }).in('id', targetIds));
+    } else if (action === 'assign_maker' && makerName) {
+      const validMId = isValidUuid(makerId) ? makerId : null;
+      ({ error } = await supabaseAdmin
+        .from('products')
+        .update({
+          maker_id: validMId,
+          maker_name: String(makerName),
+          ...(makerSchool ? { maker_school: String(makerSchool) } : {}),
+          updated_at: now,
+        })
+        .in('id', targetIds));
+    } else if (action === 'delete') {
+      ({ error } = await supabaseAdmin.from('products').delete().in('id', targetIds));
+    } else {
+      return res.status(400).json({ success: false, error: 'Invalid bulk product action.' });
+    }
+
+    if (error) return res.status(400).json({ success: false, error: error.message });
+
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: `product.bulk_${action}`,
+      entityType: 'product',
+      summary: `Bulk ${action} on ${targetIds.length} products`,
+      metadata: { count: targetIds.length },
+    });
+
+    return res.json({ success: true, count: targetIds.length });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // DELETE /api/products/:id
 app.delete('/api/products/:id', async (req: Request, res: Response) => {
   try {
-    let authContext: { user: any; profile: any };
-    try {
-      authContext = await getAuthenticatedUser(req);
-    } catch {
-      return res.status(401).json({ success: false, error: 'Authentication required to delete products.' });
-    }
-    const isAdmin = ['admin', 'master_admin'].includes(String(authContext.profile?.role || '').toLowerCase());
-    if (!isAdmin) {
-      return res.status(403).json({ success: false, error: 'Unauthorized: Admin privileges required.' });
+    const access = await verifyAdminAccess(req, 'products');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error || 'Unauthorized.' });
     }
 
     const rawRef = String(req.params.id || '').trim();
@@ -5381,23 +5702,17 @@ app.delete('/api/products/:id', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: 'Product ID is required.' });
     }
 
+    let deletedUuid = rawRef;
     let deleteError = null;
 
-    if (rawRef.length === 36) {
+    if (isValidUuid(rawRef)) {
       const { error } = await supabaseAdmin.from('products').delete().eq('id', rawRef);
       deleteError = error;
     } else {
       const { data: allProds } = await supabaseAdmin.from('products').select('id, slug');
-      const matched = (allProds || []).find((p: any) => {
-        let hash = 0;
-        for (let i = 0; i < p.id.length; i++) {
-          hash = (hash << 5) - hash + p.id.charCodeAt(i);
-          hash |= 0;
-        }
-        return Math.abs(hash) === Number(rawRef) || p.slug === rawRef;
-      });
-
+      const matched = (allProds || []).find((p: any) => computeStableProductHash(String(p.id)) === Number(rawRef) || p.slug === rawRef);
       if (matched?.id) {
+        deletedUuid = matched.id;
         const { error } = await supabaseAdmin.from('products').delete().eq('id', matched.id);
         deleteError = error;
       } else {
@@ -5407,11 +5722,19 @@ app.delete('/api/products/:id', async (req: Request, res: Response) => {
     }
 
     if (deleteError) {
-      console.error(`❌ [Supabase Product Delete Error]: ${deleteError.message}`);
       return res.status(400).json({ success: false, error: deleteError.message });
     }
 
-    console.log(`🗑️ [Product Deleted] Ref: ${rawRef}`);
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: 'product.delete',
+      entityType: 'product',
+      entityId: deletedUuid,
+      summary: `Deleted product ${deletedUuid}`,
+    });
+
     return res.json({ success: true, message: 'Product deleted from marketplace.' });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -5580,103 +5903,66 @@ app.post('/api/maker/update-status', async (req: Request, res: Response) => {
 });
 
 // -------------------------------------------------------------
-// Real Product Collections API (/api/collections)
+// Master Admin CMS, Site Bundle, Homepage, Navigation, Categories & Collections APIs
 // -------------------------------------------------------------
-const DEFAULT_INITIAL_COLLECTIONS = [
-  {
-    id: 'col_crochet_creations',
-    n: '01',
-    cat: 'Crochet & Yarn',
-    category: 'Crochet',
-    title: 'Crochet Creations & Florals',
-    desc: 'Hand-hooked cotton yarn bouquets, bottle swings, and amigurumi accessories crafted by verified studio artists.',
-    published: true,
-    sortOrder: 1,
-    createdAt: new Date().toISOString(),
-  },
-  {
-    id: 'col_clay_crafts',
-    n: '02',
-    cat: 'Clay Crafts',
-    category: 'Clay Crafts',
-    title: 'Clay Crafts & Pottery',
-    desc: 'Hand-sculpted terracotta lapel pins, figurines, and kiln-fired pottery shaped with natural mineral clays.',
-    published: true,
-    sortOrder: 2,
-    createdAt: new Date().toISOString(),
-  },
-  {
-    id: 'col_botanical_crafts',
-    n: '03',
-    cat: 'Studio Originals',
-    category: 'Other Crafts',
-    title: 'Studio Originals & Botanical Crafts',
-    desc: 'One-of-a-kind handcrafted sunflower pieces and signature artisan works crafted with natural fibers.',
-    published: true,
-    sortOrder: 3,
-    createdAt: new Date().toISOString(),
-  },
-];
 
-// -------------------------------------------------------------
-// CMS Hero Section API Endpoint (Fast Server & CDN Cached)
-// -------------------------------------------------------------
-app.get(['/api/cms/hero', '/api/hero'], async (_req: Request, res: Response) => {
+// GET /api/site-bundle — single non-cached public storefront configuration bundle (never exposes secrets)
+app.get('/api/site-bundle', async (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
-    const { data, error } = await supabaseAdmin
-      .from('site_settings')
-      .select('value, updated_at')
-      .eq('key', 'hero_section')
-      .maybeSingle();
+    const [settings, homepage, navigation, categories, collections, cmsPages, makerEarningPercent] = await Promise.all([
+      loadWebsiteSettings(supabaseReadClient),
+      loadHomepageConfig(supabaseReadClient),
+      loadNavigationLinks(supabaseReadClient),
+      loadCategoriesList(supabaseReadClient),
+      loadCollectionsList(supabaseReadClient),
+      loadAllCmsPages(supabaseReadClient),
+      getAuthoritativeMakerCommissionPercent(),
+    ]);
 
-    if (!error && data?.value) {
-      const val = data.value;
-      const formatted = {
-        badgeText: val.badge_text || val.badgeText,
-        headlineLine1: val.headline_line1 || val.headlineLine1,
-        headlineLine2: val.headline_line2 || val.headlineLine2,
-        headlineLine3: val.headline_line3 || val.headlineLine3,
-        subhead: val.subhead,
-        mainImage: val.main_image || val.mainImage,
-        leftImage: val.left_image || val.leftImage,
-        rightImage: val.right_image || val.rightImage,
-        mainTag: val.main_tag || val.mainTag,
-        leftTag: val.left_tag || val.leftTag,
-        rightTag: val.right_tag || val.rightTag,
-        version: data.updated_at || new Date().toISOString(),
-      };
-      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=86400');
-      return res.json({ success: true, heroContent: formatted, version: data.updated_at });
-    }
+    const publicSettings = {
+      ...settings,
+      forwardingTargetEmail: '', // Keep forwarding target internal to Admin
+    };
 
-    // Default fallback if not yet in database
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=86400');
     return res.json({
       success: true,
-      heroContent: {
-        badgeText: "✨ Handcrafted by Artisan Creators",
-        headlineLine1: "Made by Creators.",
-        headlineLine2: "Chosen by You.",
-        headlineLine3: "",
-        subhead: "Discover one-of-a-kind clay crafts, fine art cards, accessories & keychains. Every purchase directly funds an independent creator's craft.",
-        mainImage: "https://xhzphnfzuutduztukiln.supabase.co/storage/v1/object/public/cms-assets/products/1792161024992_p32u1i_IMG_20261013_105851.png",
-        leftImage: "https://xhzphnfzuutduztukiln.supabase.co/storage/v1/object/public/cms-assets/products/1794140088590_am2z7b_cropped_image_1794140088589.jpg",
-        rightImage: "https://xhzphnfzuutduztukiln.supabase.co/storage/v1/object/public/cms-assets/products/1792161073910_93a22e_seedream-5.0-pro_b_Transform_this_photo.jpeg",
-        mainTag: "Live Wheel Pottery",
-        leftTag: "Bouquet",
-        rightTag: "Beaded Accessories",
-      },
+      websiteSettings: publicSettings,
+      homepageConfig: homepage,
+      navigationLinks: navigation.filter((n) => n.isEnabled !== false),
+      categories: categories.filter((c) => c.isActive !== false),
+      collections: collections.filter((c) => c.published !== false),
+      cmsPages,
+      makerEarningPercent,
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
 });
 
+// CMS Hero (kept backward-compatible + uses supabaseReadClient on GET with no-store)
+app.get(['/api/cms/hero', '/api/hero'], async (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const homepage = await loadHomepageConfig(supabaseReadClient);
+    return res.json({
+      success: true,
+      heroContent: {
+        ...homepage.hero,
+        version: homepage.updatedAt || new Date().toISOString(),
+      },
+      version: homepage.updatedAt,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message, heroContent: DEFAULT_HERO_DATA });
+  }
+});
+
 app.post(['/api/cms/hero', '/api/hero'], async (req: Request, res: Response) => {
   try {
-    const authCheck = await verifyMasterAdmin(req);
-    if (!authCheck.authorized) {
-      return res.status(403).json({ success: false, error: 'Unauthorized: Admin privileges required.' });
+    const access = await verifyAdminAccess(req, 'homepage');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error || 'Unauthorized.' });
     }
 
     const content = req.body;
@@ -5684,109 +5970,269 @@ app.post(['/api/cms/hero', '/api/hero'], async (req: Request, res: Response) => 
       return res.status(400).json({ success: false, error: 'Hero content payload required.' });
     }
 
-    const formatted = {
-      badge_text: content.badgeText,
-      headline_line1: content.headlineLine1,
-      headline_line2: content.headlineLine2,
-      headline_line3: content.headlineLine3,
-      subhead: content.subhead,
-      main_image: content.mainImage,
-      left_image: content.leftImage,
-      right_image: content.rightImage,
-      main_tag: content.mainTag,
-      left_tag: content.leftTag,
-      right_tag: content.rightTag,
-    };
+    const currentHomepage = await loadHomepageConfig(supabaseAdmin);
+    const savedHomepage = await saveHomepageConfig(supabaseAdmin, {
+      ...currentHomepage,
+      hero: { ...currentHomepage.hero, ...content },
+    });
 
-    const now = new Date().toISOString();
-    const { error } = await supabaseAdmin
-      .from('site_settings')
-      .upsert(
-        {
-          key: 'hero_section',
-          value: formatted,
-          updated_at: now,
-        },
-        { onConflict: 'key' }
-      );
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: 'cms.hero_update',
+      entityType: 'homepage',
+      summary: 'Updated Homepage Hero showcase content & imagery',
+    });
 
-    if (error) {
-      return res.status(400).json({ success: false, error: error.message });
-    }
-
-    return res.json({ success: true, heroContent: content, version: now });
+    return res.json({ success: true, heroContent: savedHomepage.hero, version: savedHomepage.updatedAt });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
 });
 
-app.get('/api/collections', async (_req: Request, res: Response) => {
+// GET/POST /api/homepage-config
+app.get('/api/homepage-config', async (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
-    const { data, error } = await supabaseAdmin
-      .from('site_settings')
-      .select('value')
-      .eq('key', 'collections_v1')
-      .maybeSingle();
+    const config = await loadHomepageConfig(supabaseReadClient);
+    return res.json({ success: true, config });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
 
-    if (!error && data?.value && Array.isArray(data.value) && data.value.length > 0) {
-      return res.json({ success: true, collections: data.value });
+app.post('/api/homepage-config', async (req: Request, res: Response) => {
+  try {
+    const access = await verifyAdminAccess(req, 'homepage');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const saved = await saveHomepageConfig(supabaseAdmin, req.body || {});
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: 'cms.homepage_update',
+      entityType: 'homepage',
+      summary: 'Updated Homepage layout, featured items, promo banners & hero config',
+    });
+    return res.json({ success: true, config: saved });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET/POST /api/navigation
+app.get('/api/navigation', async (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const links = await loadNavigationLinks(supabaseReadClient);
+    return res.json({ success: true, links });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/navigation', async (req: Request, res: Response) => {
+  try {
+    const access = await verifyAdminAccess(req, 'cms');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const links = await saveNavigationLinks(supabaseAdmin, req.body?.links || req.body || []);
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: 'cms.navigation_update',
+      entityType: 'navigation',
+      summary: `Updated header/footer navigation links (${links.length} items)`,
+    });
+    return res.json({ success: true, links });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET/POST /api/cms/pages & /api/cms/pages/:slug
+app.get('/api/cms/pages', async (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const pages = await loadAllCmsPages(supabaseReadClient);
+    return res.json({ success: true, pages });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/cms/pages/:slug', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const pages = await loadAllCmsPages(supabaseReadClient);
+    const page = pages[String(req.params.slug || '').trim().toLowerCase()];
+    if (!page) return res.status(404).json({ success: false, error: 'CMS page not found.' });
+    return res.json({ success: true, page });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/cms/pages/:slug', async (req: Request, res: Response) => {
+  try {
+    const access = await verifyAdminAccess(req, 'cms');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const slug = String(req.params.slug || '').trim().toLowerCase();
+    if (!slug) return res.status(400).json({ success: false, error: 'Page slug required.' });
+
+    const body = req.body || {};
+    const saved = await saveCmsPageRecord(supabaseAdmin, slug, {
+      slug,
+      title: String(body.title || slug),
+      subtitle: body.subtitle || '',
+      content: body.content || {},
+      draftContent: body.draftContent,
+      isPublished: body.isPublished !== false,
+      seoTitle: body.seoTitle || '',
+      seoDescription: body.seoDescription || '',
+      updatedBy: access.email,
+    });
+
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: 'cms.page_save',
+      entityType: 'cms_page',
+      entityId: slug,
+      summary: `Saved CMS page "/${slug}" (${saved.isPublished ? 'Published' : 'Unpublished'})`,
+    });
+
+    return res.json({ success: true, page: saved });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET/POST /api/categories
+app.get('/api/categories', async (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const categories = await loadCategoriesList(supabaseReadClient);
+    return res.json({ success: true, categories });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/categories', async (req: Request, res: Response) => {
+  try {
+    const access = await verifyAdminAccess(req, 'categories_collections');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const { action, category, id, categories: orderedCategories } = req.body || {};
+    let current = await loadCategoriesList(supabaseAdmin);
+
+    if (action === 'save_all' && Array.isArray(orderedCategories)) {
+      current = orderedCategories;
+    } else if (action === 'create') {
+      if (!category?.name) return res.status(400).json({ success: false, error: 'Category name is required.' });
+      current.push({
+        id: `cat_${Date.now()}`,
+        name: String(category.name).trim(),
+        slug: toUrlSlug(category.slug || category.name),
+        description: category.description || '',
+        imageUrl: category.imageUrl || '',
+        isActive: category.isActive !== false,
+        isFeatured: category.isFeatured !== false,
+        sortOrder: current.length + 1,
+      });
+    } else if (action === 'update') {
+      const targetId = id || category?.id;
+      if (!targetId) return res.status(400).json({ success: false, error: 'Category ID is required.' });
+      current = current.map((c) => (c.id === targetId ? { ...c, ...category, id: targetId } : c));
+    } else if (action === 'delete') {
+      if (!id) return res.status(400).json({ success: false, error: 'Category ID is required.' });
+      current = current.filter((c) => c.id !== id);
+    } else {
+      return res.status(400).json({ success: false, error: 'Invalid category action.' });
     }
 
-    // If none exist, seed default collections into Supabase
-    await supabaseAdmin
-      .from('site_settings')
-      .upsert(
-        {
-          key: 'collections_v1',
-          value: DEFAULT_INITIAL_COLLECTIONS,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'key' }
-      );
+    const saved = await saveCategoriesList(supabaseAdmin, current);
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: `category.${action}`,
+      entityType: 'category',
+      entityId: id || category?.id,
+      summary: `Category action "${action}" (${saved.length} categories total)`,
+    });
+    return res.json({ success: true, categories: saved });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
 
-    return res.json({ success: true, collections: DEFAULT_INITIAL_COLLECTIONS });
+// GET/POST /api/collections (Complete Collection Management + Dual-Persistence)
+app.get('/api/collections', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    let includeHidden = false;
+    if (req.query.includeHidden === '1' || req.query.includeHidden === 'true') {
+      const adminCheck = await verifyAdminAccess(req, 'categories_collections');
+      includeHidden = adminCheck.authorized;
+    }
+
+    const collections = await loadCollectionsList(supabaseReadClient);
+    const filtered = includeHidden ? collections : collections.filter((c) => c.published !== false);
+    return res.json({ success: true, collections: filtered });
   } catch (err: any) {
     console.error('❌ [GET /api/collections Error]:', err.message);
-    return res.status(500).json({ success: false, error: err.message, collections: DEFAULT_INITIAL_COLLECTIONS });
+    return res.status(500).json({ success: false, error: err.message });
   }
 });
 
 app.post('/api/collections', async (req: Request, res: Response) => {
   try {
-    const authCheck = await verifyMasterAdmin(req);
-    if (!authCheck.authorized) {
-      return res.status(403).json({ success: false, error: 'Unauthorized: Admin privileges required.' });
+    const access = await verifyAdminAccess(req, 'categories_collections');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error || 'Unauthorized.' });
     }
 
-    const { action, collection, id, published } = req.body;
-
-    // Fetch current collections
-    const { data } = await supabaseAdmin
-      .from('site_settings')
-      .select('value')
-      .eq('key', 'collections_v1')
-      .maybeSingle();
-
-    let currentCols = (data?.value && Array.isArray(data.value)) ? [...data.value] : [...DEFAULT_INITIAL_COLLECTIONS];
+    const { action, collection, id, published, orderedIds } = req.body || {};
+    let currentCols = await loadCollectionsList(supabaseAdmin);
 
     if (action === 'create') {
       if (!collection?.title) {
         return res.status(400).json({ success: false, error: 'Collection title is required.' });
       }
-      const newCol = {
+      const cover = collection.coverImage || collection.featuredImage || collection.img1 || '';
+      currentCols.push({
         id: 'col_' + Date.now(),
         n: String(currentCols.length + 1).padStart(2, '0'),
+        slug: toUrlSlug(collection.slug || collection.title),
         cat: collection.cat || collection.category || 'Handicrafts',
         category: collection.category || collection.cat || 'Handicrafts',
-        title: collection.title.trim(),
-        desc: collection.desc || 'Curated collection of authentic artisan handcrafted works.',
+        title: String(collection.title).trim(),
+        desc: String(collection.desc || 'Curated collection of authentic artisan handcrafted works.').trim(),
         published: collection.published !== false,
-        featuredImage: collection.featuredImage || '',
+        isFeaturedHome: collection.isFeaturedHome !== false,
+        coverImage: cover,
+        featuredImage: cover,
+        img1: collection.img1 || cover,
+        img2: collection.img2 || '',
+        img3: collection.img3 || '',
         sortOrder: currentCols.length + 1,
+        productIds: Array.isArray(collection.productIds) ? collection.productIds.map(Number) : [],
+        seoTitle: collection.seoTitle || '',
+        seoDescription: collection.seoDescription || '',
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
-      };
-      currentCols.push(newCol);
+      });
     } else if (action === 'update') {
       const targetId = id || collection?.id;
       if (!targetId) {
@@ -5794,27 +6240,25 @@ app.post('/api/collections', async (req: Request, res: Response) => {
       }
       currentCols = currentCols.map((c) => {
         if (c.id === targetId) {
-          return {
-            ...c,
-            ...collection,
-            id: targetId,
-            updatedAt: new Date().toISOString(),
-          };
+          const merged = { ...c, ...collection, id: targetId, updatedAt: new Date().toISOString() };
+          const cover = merged.coverImage || merged.featuredImage || merged.img1 || '';
+          merged.coverImage = cover;
+          merged.featuredImage = cover;
+          merged.img1 = merged.img1 || cover;
+          return merged;
         }
         return c;
       });
     } else if (action === 'toggle_publish') {
       if (!id) return res.status(400).json({ success: false, error: 'Collection ID required.' });
-      currentCols = currentCols.map((c) => {
-        if (c.id === id) {
-          return {
-            ...c,
-            published: typeof published === 'boolean' ? published : !c.published,
-            updatedAt: new Date().toISOString(),
-          };
-        }
-        return c;
-      });
+      currentCols = currentCols.map((c) =>
+        c.id === id ? { ...c, published: typeof published === 'boolean' ? published : !c.published } : c
+      );
+    } else if (action === 'reorder' && Array.isArray(orderedIds)) {
+      const byId = new Map(currentCols.map((c) => [c.id, c]));
+      const reordered = orderedIds.map((oid: string) => byId.get(oid)).filter(Boolean) as typeof currentCols;
+      const leftovers = currentCols.filter((c) => !orderedIds.includes(c.id));
+      currentCols = [...reordered, ...leftovers];
     } else if (action === 'delete') {
       if (!id) return res.status(400).json({ success: false, error: 'Collection ID required.' });
       currentCols = currentCols.filter((c) => c.id !== id);
@@ -5822,23 +6266,19 @@ app.post('/api/collections', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: 'Invalid collection action.' });
     }
 
-    // Persist to Supabase site_settings
-    const { error: upsertErr } = await supabaseAdmin
-      .from('site_settings')
-      .upsert(
-        {
-          key: 'collections_v1',
-          value: currentCols,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'key' }
-      );
+    const savedCols = await saveCollectionsList(supabaseAdmin, currentCols);
 
-    if (upsertErr) {
-      return res.status(500).json({ success: false, error: upsertErr.message });
-    }
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: `collection.${action}`,
+      entityType: 'collection',
+      entityId: id || collection?.id,
+      summary: `Collection ${action} (${savedCols.length} collections total)`,
+    });
 
-    return res.json({ success: true, collections: currentCols });
+    return res.json({ success: true, collections: savedCols });
   } catch (err: any) {
     console.error('❌ [POST /api/collections Error]:', err.message);
     return res.status(500).json({ success: false, error: err.message });
@@ -5846,9 +6286,759 @@ app.post('/api/collections', async (req: Request, res: Response) => {
 });
 
 // -------------------------------------------------------------
-// Contact Inquiries API (/api/contact/submit & /api/contact/inquiries)
+// Global Website Settings, Coupons, Maker Admin & Customer Admin Endpoints
 // -------------------------------------------------------------
-app.post('/api/contact/submit', async (req: Request, res: Response) => {
+app.get('/api/admin/settings', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const access = await verifyAdminAccess(req, 'settings');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const [settings, makerEarningPercent] = await Promise.all([
+      loadWebsiteSettings(supabaseAdmin),
+      getAuthoritativeMakerCommissionPercent(),
+    ]);
+    return res.json({ success: true, settings, makerEarningPercent });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/settings', async (req: Request, res: Response) => {
+  try {
+    const access = await verifyAdminAccess(req, 'settings');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+
+    const body = req.body || {};
+    const existing = await loadWebsiteSettings(supabaseAdmin);
+    const saved = await saveWebsiteSettings(supabaseAdmin, {
+      ...existing,
+      ...(body.settings || body),
+    });
+
+    if (body.makerEarningPercent != null) {
+      const pct = Number(body.makerEarningPercent);
+      if (Number.isFinite(pct) && pct > 0 && pct <= 95) {
+        await writeSettingKey(supabaseAdmin, 'platform_settings', { makerEarningPercent: pct }, 'Global maker share percentage');
+        cachedCommissionPercent = { value: pct, fetchedAt: Date.now() };
+      }
+    }
+
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: 'settings.update',
+      entityType: 'website_settings',
+      summary: 'Updated global website settings / shipping / SEO / configuration',
+    });
+
+    return res.json({ success: true, settings: saved });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Coupons CRUD
+app.get('/api/coupons', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const coupons = await loadCouponsList(supabaseReadClient);
+    const adminCheck = await verifyAdminAccess(req, 'promotions');
+    if (adminCheck.authorized) {
+      return res.json({ success: true, coupons });
+    }
+    const publicSafe = coupons.filter((c) => c.isActive && !c.isTestCoupon).map((c) => ({
+      code: c.code,
+      description: c.description,
+      discountType: c.discountType,
+      discountValue: c.discountValue,
+      minOrderAmount: c.minOrderAmount,
+    }));
+    return res.json({ success: true, coupons: publicSafe });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/coupons', async (req: Request, res: Response) => {
+  try {
+    const access = await verifyAdminAccess(req, 'promotions');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const { action, coupon, id, code } = req.body || {};
+    let current = await loadCouponsList(supabaseAdmin);
+
+    if (action === 'upsert') {
+      if (!coupon?.code) return res.status(400).json({ success: false, error: 'Coupon code is required.' });
+      const cleanCode = String(coupon.code).trim().toUpperCase();
+      const idx = current.findIndex((c) => (id && c.id === id) || c.code === cleanCode);
+      const nextItem = {
+        ...(idx >= 0 ? current[idx] : {}),
+        ...coupon,
+        id: idx >= 0 ? current[idx].id : `cpn_${Date.now()}`,
+        code: cleanCode,
+      };
+      if (idx >= 0) current[idx] = nextItem;
+      else current.unshift(nextItem);
+    } else if (action === 'toggle') {
+      current = current.map((c) =>
+        (id && c.id === id) || (code && c.code === String(code).toUpperCase())
+          ? { ...c, isActive: !c.isActive }
+          : c
+      );
+    } else if (action === 'delete') {
+      current = current.filter((c) => c.id !== id && (!code || c.code !== String(code).toUpperCase()));
+      try {
+        if (code) await supabaseAdmin.from('coupons').delete().eq('code', String(code).toUpperCase());
+      } catch {}
+    } else {
+      return res.status(400).json({ success: false, error: 'Invalid coupon action.' });
+    }
+
+    const saved = await saveCouponsList(supabaseAdmin, current);
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: `coupon.${action}`,
+      entityType: 'coupon',
+      entityId: coupon?.code || code || id,
+      summary: `Coupon ${action}: ${coupon?.code || code || id}`,
+    });
+    return res.json({ success: true, coupons: saved });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Maker Full Management & Sync
+app.get('/api/admin/makers-full', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const access = await verifyAdminAccess(req, 'makers');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+
+    const [{ data: profiles }, { data: products }, allOrders, privacyMap, makerExtMap, globalPct] = await Promise.all([
+      supabaseAdmin.from('profiles').select('*').order('full_name', { ascending: true }),
+      supabaseAdmin.from('products').select('id, title, price, maker_id, maker_name, is_published'),
+      getAllOrdersFromAllStores(),
+      loadMakerPrivacyMap(),
+      readSettingKey<Record<string, any>>(supabaseAdmin, 'maker_profiles_ext_v1', {}),
+      getAuthoritativeMakerCommissionPercent(),
+    ]);
+
+    const makers = (profiles || []).filter((p: any) => ['maker', 'admin', 'master_admin'].includes(String(p.role || '').toLowerCase())).map((p: any) => {
+      const ext = makerExtMap[p.id] || {};
+      const slug = toUrlSlug(p.full_name || '');
+      const hidePhoto = Boolean(p.hide_photo || ext.hidePhoto || isMakerPhotoHidden(privacyMap, { userId: p.id, slug, name: p.full_name }));
+      const makerProducts = (products || []).filter(
+        (prod: any) =>
+          (prod.maker_id && String(prod.maker_id) === String(p.id)) ||
+          (p.full_name && String(prod.maker_name || '').trim().toLowerCase() === String(p.full_name).trim().toLowerCase())
+      );
+      const makerOrders = allOrders.filter(
+        (o: any) =>
+          (o.makerId && String(o.makerId) === String(p.id)) ||
+          (p.full_name && String(o.makerName || '').trim().toLowerCase() === String(p.full_name).trim().toLowerCase())
+      );
+      const totalEarnings = makerOrders.reduce((s: number, o: any) => s + Number(o.makerShareAmount || 0), 0);
+
+      return {
+        id: p.id,
+        email: p.email,
+        name: p.full_name || p.email?.split('@')[0] || 'Maker',
+        role: p.role,
+        school: p.school || 'Independent Craft Studio',
+        bio: p.bio || '',
+        avatarUrl: p.avatar_url || '',
+        studioLogoUrl: p.studio_logo_url || ext.studioLogoUrl || '',
+        phone: p.phone || ext.phone || '',
+        craftSpecialty: p.craft_specialty || ext.craftSpecialty || 'Handmade Crafts',
+        payoutUpi: p.payout_upi || '',
+        isActive: p.is_active !== false && ext.isActive !== false,
+        commissionPercent: p.commission_percent ?? ext.commissionPercent ?? null,
+        effectiveCommissionPercent: Number(p.commission_percent ?? ext.commissionPercent ?? globalPct),
+        hidePhoto,
+        productsCount: makerProducts.length,
+        ordersCount: makerOrders.length,
+        totalEarnings: roundCurrency(totalEarnings),
+        createdAt: p.created_at,
+      };
+    });
+
+    return res.json({ success: true, makers, globalCommissionPercent: globalPct });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/makers/update', async (req: Request, res: Response) => {
+  try {
+    const access = await verifyAdminAccess(req, 'makers');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+
+    const {
+      makerId,
+      name,
+      school,
+      bio,
+      avatarUrl,
+      studioLogoUrl,
+      phone,
+      craftSpecialty,
+      payoutUpi,
+      isActive,
+      commissionPercent,
+      hidePhoto,
+      syncExistingProducts,
+    } = req.body || {};
+
+    if (!isValidUuid(makerId)) {
+      return res.status(400).json({ success: false, error: 'Valid maker UUID is required.' });
+    }
+
+    const now = new Date().toISOString();
+    const coreUpdate: any = {
+      updated_at: now,
+    };
+    if (name !== undefined) coreUpdate.full_name = String(name).trim();
+    if (school !== undefined) coreUpdate.school = String(school).trim();
+    if (bio !== undefined) coreUpdate.bio = String(bio).trim();
+    if (avatarUrl !== undefined) coreUpdate.avatar_url = String(avatarUrl).trim();
+    if (payoutUpi !== undefined) coreUpdate.payout_upi = String(payoutUpi).trim();
+
+    const extendedUpdate: any = {
+      ...coreUpdate,
+      ...(studioLogoUrl !== undefined ? { studio_logo_url: String(studioLogoUrl).trim() } : {}),
+      ...(phone !== undefined ? { phone: String(phone).trim() } : {}),
+      ...(craftSpecialty !== undefined ? { craft_specialty: String(craftSpecialty).trim() } : {}),
+      ...(isActive !== undefined ? { is_active: Boolean(isActive) } : {}),
+      ...(hidePhoto !== undefined ? { hide_photo: Boolean(hidePhoto) } : {}),
+      ...(commissionPercent !== undefined
+        ? { commission_percent: commissionPercent === '' || commissionPercent === null ? null : Number(commissionPercent) }
+        : {}),
+    };
+
+    let { error } = await supabaseAdmin.from('profiles').update(extendedUpdate).eq('id', makerId);
+    if (error && isMissingRelationError(error)) {
+      ({ error } = await supabaseAdmin.from('profiles').update(coreUpdate).eq('id', makerId));
+    }
+    if (error) return res.status(400).json({ success: false, error: error.message });
+
+    // Always store extended fields cleanly in fallback site_settings as well for pre-migration compatibility
+    const makerExtMap = await readSettingKey<Record<string, any>>(supabaseAdmin, 'maker_profiles_ext_v1', {});
+    makerExtMap[makerId] = {
+      ...(makerExtMap[makerId] || {}),
+      ...(studioLogoUrl !== undefined ? { studioLogoUrl: String(studioLogoUrl).trim() } : {}),
+      ...(phone !== undefined ? { phone: String(phone).trim() } : {}),
+      ...(craftSpecialty !== undefined ? { craftSpecialty: String(craftSpecialty).trim() } : {}),
+      ...(isActive !== undefined ? { isActive: Boolean(isActive) } : {}),
+      ...(hidePhoto !== undefined ? { hidePhoto: Boolean(hidePhoto) } : {}),
+      ...(commissionPercent !== undefined
+        ? { commissionPercent: commissionPercent === '' || commissionPercent === null ? null : Number(commissionPercent) }
+        : {}),
+      updatedAt: now,
+    };
+    await writeSettingKey(supabaseAdmin, 'maker_profiles_ext_v1', makerExtMap);
+
+    // Sync hidePhoto to maker_privacy_preferences_v1
+    if (typeof hidePhoto === 'boolean') {
+      const privacyMap = await loadMakerPrivacyMap();
+      const slug = toUrlSlug(String(name || ''));
+      const pref: MakerPrivacyPref = { hidePhoto, updatedAt: now };
+      privacyMap[`id:${makerId}`] = pref;
+      if (slug) privacyMap[`slug:${slug}`] = pref;
+      await saveMakerPrivacyMap(privacyMap);
+    }
+
+    // Propagate maker display name & studio to assigned products when enabled (default true)
+    if (syncExistingProducts !== false && (name !== undefined || school !== undefined)) {
+      await supabaseAdmin
+        .from('products')
+        .update({
+          ...(name !== undefined ? { maker_name: String(name).trim() } : {}),
+          ...(school !== undefined ? { maker_school: String(school).trim() } : {}),
+          updated_at: now,
+        })
+        .eq('maker_id', makerId);
+    }
+
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: 'maker.update',
+      entityType: 'maker',
+      entityId: makerId,
+      summary: `Updated maker profile "${name || makerId}" (Active: ${isActive !== false})`,
+    });
+
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/makers/assign-products', async (req: Request, res: Response) => {
+  try {
+    const access = await verifyAdminAccess(req, 'makers');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const { makerId, makerName, makerSchool, productUuids } = req.body || {};
+    if (!isValidUuid(makerId) || !Array.isArray(productUuids) || productUuids.length === 0) {
+      return res.status(400).json({ success: false, error: 'makerId UUID and productUuids array are required.' });
+    }
+    const validProds = productUuids.filter((u) => isValidUuid(u));
+    const { error } = await supabaseAdmin
+      .from('products')
+      .update({
+        maker_id: makerId,
+        ...(makerName ? { maker_name: String(makerName) } : {}),
+        ...(makerSchool ? { maker_school: String(makerSchool) } : {}),
+        updated_at: new Date().toISOString(),
+      })
+      .in('id', validProds);
+
+    if (error) return res.status(400).json({ success: false, error: error.message });
+
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: 'maker.assign_products',
+      entityType: 'maker',
+      entityId: makerId,
+      summary: `Assigned ${validProds.length} product(s) to maker "${makerName || makerId}"`,
+    });
+
+    return res.json({ success: true, count: validProds.length });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Customers Admin Summary
+app.get('/api/admin/customers', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const access = await verifyAdminAccess(req, 'customers');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+
+    const [{ data: profiles }, orders] = await Promise.all([
+      supabaseAdmin.from('profiles').select('id, email, full_name, role, avatar_url, created_at').order('created_at', { ascending: false }),
+      getAllOrdersFromAllStores(),
+    ]);
+
+    const customerMap = new Map<string, any>();
+    for (const p of profiles || []) {
+      const email = String(p.email || '').toLowerCase();
+      if (!email) continue;
+      customerMap.set(email, {
+        id: p.id,
+        email: p.email,
+        name: p.full_name || p.email.split('@')[0],
+        role: p.role || 'customer',
+        ordersCount: 0,
+        totalSpent: 0,
+        lastOrderAt: null,
+        city: '',
+        createdAt: p.created_at,
+      });
+    }
+
+    for (const ord of orders) {
+      const email = String(ord.customerEmail || '').trim().toLowerCase() || `guest_${ord.orderNumber}`;
+      const existing = customerMap.get(email) || {
+        id: ord.customerId || email,
+        email: ord.customerEmail || 'Guest Checkout',
+        name: ord.customerName || 'Guest Customer',
+        role: 'customer',
+        ordersCount: 0,
+        totalSpent: 0,
+        lastOrderAt: null,
+        city: ord.city || '',
+        createdAt: ord.createdAt,
+      };
+      existing.ordersCount += 1;
+      existing.totalSpent = roundCurrency(existing.totalSpent + Number(ord.amount || 0));
+      if (!existing.lastOrderAt || (ord.createdAt && ord.createdAt > existing.lastOrderAt)) {
+        existing.lastOrderAt = ord.createdAt;
+      }
+      if (!existing.city && ord.city) existing.city = ord.city;
+      customerMap.set(email, existing);
+    }
+
+    const customers = Array.from(customerMap.values()).sort((a, b) => b.totalSpent - a.totalSpent || b.ordersCount - a.ordersCount);
+    return res.json({ success: true, count: customers.length, customers });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Overview & Audit Logs & Permissions
+app.get('/api/admin/overview', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const access = await verifyAdminAccess(req, 'overview');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+
+    const [orders, { data: products }, { data: profiles }, { data: apps }, inquiries, logs, media] = await Promise.all([
+      getAllOrdersFromAllStores(),
+      supabaseAdmin.from('products').select('id, is_published, visibility'),
+      supabaseAdmin.from('profiles').select('id, role'),
+      supabaseAdmin.from('maker_applications').select('id, status'),
+      readSettingKey<any[]>(supabaseAdmin, 'contact_inquiries_v1', []),
+      loadAdminAuditLogs(supabaseAdmin, 12),
+      loadMediaAssets(supabaseAdmin),
+    ]);
+
+    const totalRevenue = roundCurrency(
+      orders.filter((o: any) => o.status !== 'cancelled' && o.status !== 'payment_failed').reduce((s: number, o: any) => s + Number(o.amount || 0), 0)
+    );
+    const pendingOrders = orders.filter((o: any) => ['awaiting_maker_acceptance', 'order_placed', 'pending', 'new'].includes(String(o.status || '').toLowerCase())).length;
+    const allProds = products || [];
+    const publishedProds = allProds.filter((p: any) => p.is_published !== false && p.visibility !== 'hidden').length;
+    const activeMakers = (profiles || []).filter((p: any) => p.role === 'maker').length;
+    const pendingApps = (apps || []).filter((a: any) => a.status === 'pending').length;
+    const newInquiries = (inquiries || []).filter((i: any) => i.status === 'new').length;
+
+    return res.json({
+      success: true,
+      metrics: {
+        totalRevenue,
+        totalOrders: orders.length,
+        pendingOrders,
+        totalProducts: allProds.length,
+        publishedProducts: publishedProds,
+        activeMakers,
+        pendingApplications: pendingApps,
+        newInquiries,
+        mediaCount: media.length,
+      },
+      recentOrders: orders.slice(0, 6),
+      recentActivity: logs,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/admin/activity-logs', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const access = await verifyAdminAccess(req, 'activity_logs');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const logs = await loadAdminAuditLogs(supabaseAdmin, 200);
+    return res.json({ success: true, logs });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/permissions', async (req: Request, res: Response) => {
+  try {
+    const access = await verifyAdminAccess(req, 'permissions', { masterOnly: true });
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const { userId, email, permissions } = req.body || {};
+    if ((!userId && !email) || !permissions || typeof permissions !== 'object') {
+      return res.status(400).json({ success: false, error: 'userId or email and permissions map are required.' });
+    }
+
+    const storedMap = await loadAdminPermissionsMap();
+    if (userId) storedMap[String(userId)] = permissions;
+    if (email) storedMap[String(email).trim().toLowerCase()] = permissions;
+    await writeSettingKey(supabaseAdmin, 'admin_permissions_v1', storedMap, 'Granular per-admin section permissions');
+
+    if (isValidUuid(userId)) {
+      try {
+        await supabaseAdmin.from('profiles').update({ admin_permissions: permissions }).eq('id', userId);
+      } catch {}
+    }
+
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: 'admin.permissions_update',
+      entityType: 'user',
+      entityId: userId || email,
+      summary: `Updated granular admin permissions for ${email || userId}`,
+    });
+
+    return res.json({ success: true, permissions });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// Centralized Media Library & Authenticated Server-Side Storage Upload
+// -------------------------------------------------------------
+app.post('/api/media/upload', async (req: Request, res: Response) => {
+  try {
+    let authContext: { user: any; profile: any };
+    try {
+      authContext = await getAuthenticatedUser(req);
+    } catch {
+      return res.status(401).json({ success: false, error: 'Authentication required to upload media.' });
+    }
+
+    const callerRole = String(authContext.profile?.role || 'customer').toLowerCase();
+    if (!['maker', 'admin', 'master_admin'].includes(callerRole)) {
+      return res.status(403).json({ success: false, error: 'Unauthorized: Maker or Admin role required to upload media.' });
+    }
+
+    const { dataUrl, base64Data, fileName, mimeType, folder, altText } = req.body || {};
+    const rawData = String(dataUrl || base64Data || '').trim();
+    if (!rawData) {
+      return res.status(400).json({ success: false, error: 'Image data is required.' });
+    }
+
+    let resolvedMime = String(mimeType || 'image/jpeg').trim().toLowerCase();
+    let base64Body = rawData;
+    const match = rawData.match(/^data:([^;]+);base64,(.+)$/i);
+    if (match) {
+      resolvedMime = match[1].toLowerCase();
+      base64Body = match[2];
+    }
+
+    const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif', 'image/svg+xml', 'image/x-icon', 'image/vnd.microsoft.icon'];
+    if (!allowedMimes.includes(resolvedMime)) {
+      return res.status(400).json({ success: false, error: `Unsupported image format: ${resolvedMime}` });
+    }
+
+    const buffer = Buffer.from(base64Body, 'base64');
+    if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
+      return res.status(400).json({ success: false, error: 'File must be between 1 byte and 10MB.' });
+    }
+
+    const extMap: Record<string, string> = {
+      'image/jpeg': 'jpg',
+      'image/jpg': 'jpg',
+      'image/png': 'png',
+      'image/webp': 'webp',
+      'image/gif': 'gif',
+      'image/svg+xml': 'svg',
+      'image/x-icon': 'ico',
+      'image/vnd.microsoft.icon': 'ico',
+    };
+    const ext = extMap[resolvedMime] || 'jpg';
+    const cleanFolder = toUrlSlug(String(folder || 'general')) || 'general';
+    const cleanBaseName = String(fileName || 'asset').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'asset';
+    const storagePath = `${cleanFolder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${cleanBaseName}.${ext}`;
+
+    // Ensure bucket exists
+    try {
+      await supabaseAdmin.storage.createBucket('cms-assets', { public: true });
+    } catch {}
+
+    const { error: uploadErr } = await supabaseAdmin.storage
+      .from('cms-assets')
+      .upload(storagePath, buffer, {
+        contentType: resolvedMime,
+        upsert: false,
+      });
+
+    if (uploadErr) {
+      return res.status(400).json({ success: false, error: `Storage upload failed: ${uploadErr.message}` });
+    }
+
+    const { data: urlData } = supabaseAdmin.storage.from('cms-assets').getPublicUrl(storagePath);
+    const publicUrl = urlData?.publicUrl || '';
+
+    const asset = await recordMediaAsset(supabaseAdmin, {
+      bucket: 'cms-assets',
+      storagePath,
+      publicUrl,
+      fileName: fileName || `${cleanBaseName}.${ext}`,
+      mimeType: resolvedMime,
+      sizeBytes: buffer.length,
+      folder: cleanFolder,
+      altText: String(altText || '').trim(),
+      uploadedBy: authContext.user?.email || authContext.user?.id || '',
+    });
+
+    return res.status(201).json({ success: true, publicUrl, asset });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/admin/media', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const access = await verifyAdminAccess(req, 'media');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const assets = await loadMediaAssets(supabaseAdmin);
+    return res.json({ success: true, assets });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.patch('/api/admin/media/:id', async (req: Request, res: Response) => {
+  try {
+    const access = await verifyAdminAccess(req, 'media');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const id = String(req.params.id || '').trim();
+    const { altText, folder } = req.body || {};
+
+    try {
+      await supabaseAdmin
+        .from('media_assets')
+        .update({
+          ...(altText !== undefined ? { alt_text: String(altText) } : {}),
+          ...(folder !== undefined ? { folder: toUrlSlug(String(folder)) || 'general' } : {}),
+        })
+        .eq('id', id);
+    } catch {}
+
+    const existing = await readSettingKey<any[]>(supabaseAdmin, 'media_library_v1', []);
+    if (Array.isArray(existing) && existing.length > 0) {
+      const updated = existing.map((a) =>
+        a.id === id
+          ? {
+              ...a,
+              ...(altText !== undefined ? { altText: String(altText) } : {}),
+              ...(folder !== undefined ? { folder: toUrlSlug(String(folder)) || 'general' } : {}),
+            }
+          : a
+      );
+      await writeSettingKey(supabaseAdmin, 'media_library_v1', updated);
+    }
+
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.delete('/api/admin/media/:id', async (req: Request, res: Response) => {
+  try {
+    const access = await verifyAdminAccess(req, 'media');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const id = String(req.params.id || '').trim();
+    const force = req.query.force === '1' || req.query.force === 'true';
+
+    const assets = await loadMediaAssets(supabaseAdmin);
+    const target = assets.find((a) => String(a.id) === id);
+    if (!target) {
+      return res.status(404).json({ success: false, error: 'Media asset not found.' });
+    }
+
+    if (!force && target.publicUrl) {
+      // Usage reference check before deleting
+      const [{ data: products }, collections, homepage, siteSettings, cmsPages] = await Promise.all([
+        supabaseAdmin.from('products').select('id, title, image_url, gallery_urls, is_published'),
+        loadCollectionsList(supabaseAdmin),
+        loadHomepageConfig(supabaseAdmin),
+        loadWebsiteSettings(supabaseAdmin),
+        loadAllCmsPages(supabaseAdmin),
+      ]);
+
+      const references: string[] = [];
+      for (const p of products || []) {
+        const imgs = [p.image_url, ...(Array.isArray(p.gallery_urls) ? p.gallery_urls : [])].filter(Boolean);
+        if (imgs.includes(target.publicUrl)) references.push(`Product: ${p.title}`);
+      }
+      for (const c of collections) {
+        if ([c.coverImage, c.featuredImage, c.img1, c.img2, c.img3].includes(target.publicUrl)) {
+          references.push(`Collection: ${c.title}`);
+        }
+      }
+      if ([homepage.hero.mainImage, homepage.hero.leftImage, homepage.hero.rightImage].includes(target.publicUrl)) {
+        references.push('Homepage Hero Banner');
+      }
+      if ([siteSettings.logoUrl, siteSettings.faviconUrl, siteSettings.seo.defaultOgImage].includes(target.publicUrl)) {
+        references.push('Global Website Settings / Branding');
+      }
+      for (const pg of Object.values(cmsPages)) {
+        if (pg.content?.bannerImage === target.publicUrl) references.push(`CMS Page: ${pg.title}`);
+      }
+
+      if (references.length > 0) {
+        return res.status(409).json({
+          success: false,
+          inUse: true,
+          references,
+          error: `Image is currently used by ${references.slice(0, 3).join(', ')}.`,
+        });
+      }
+    }
+
+    if (target.storagePath) {
+      try {
+        await supabaseAdmin.storage.from(target.bucket || 'cms-assets').remove([target.storagePath]);
+      } catch {}
+    }
+
+    try {
+      await supabaseAdmin.from('media_assets').delete().eq('id', id);
+    } catch {}
+    const listFallback = await readSettingKey<any[]>(supabaseAdmin, 'media_library_v1', []);
+    if (Array.isArray(listFallback) && listFallback.length > 0) {
+      await writeSettingKey(supabaseAdmin, 'media_library_v1', listFallback.filter((a) => a.id !== id));
+    }
+
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: 'media.delete',
+      entityType: 'media_asset',
+      entityId: id,
+      summary: `Deleted media asset "${target.fileName}"`,
+    });
+
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// Contact Inquiries, Email Forwarding (hello@artisanskart.in -> ssumollah@gmail.com) & Deduplication
+// -------------------------------------------------------------
+function getSmtpHealthStatus() {
+  const host = process.env.SMTP_HOST || 'smtp.gmail.com';
+  const port = Number(process.env.SMTP_PORT) || 587;
+  const user = String(process.env.SMTP_USER || '').trim();
+  const pass = String(process.env.SMTP_PASS || '').trim();
+  const configured = Boolean(user && pass);
+  return {
+    configured,
+    host,
+    port,
+    userMasked: user ? maskEmailValue(user) : 'Not configured',
+    missingEnvVars: [!user ? 'SMTP_USER' : null, !pass ? 'SMTP_PASS' : null].filter(Boolean),
+  };
+}
+
+async function handleSupportForwardSubmission(req: Request, res: Response) {
   try {
     const {
       department,
@@ -5862,15 +7052,12 @@ app.post('/api/contact/submit', async (req: Request, res: Response) => {
       craftSpecialty,
       website_trap,
       bot_field,
-    } = req.body;
+    } = req.body || {};
 
-    // Spam honeypot trap
     if (website_trap || bot_field) {
-      console.warn('🛡️ [Spam Bot Trapped in Contact Submission]');
       return res.status(400).json({ success: false, error: 'Spam submission rejected.' });
     }
 
-    // Server-side validation
     const trimmedName = String(name || '').trim();
     const trimmedEmail = String(email || '').trim().toLowerCase();
     const trimmedSubject = String(subject || '').trim();
@@ -5880,85 +7067,78 @@ app.post('/api/contact/submit', async (req: Request, res: Response) => {
     if (trimmedName.length < 2 || trimmedName.length > 100) {
       return res.status(400).json({ success: false, error: 'Please provide a valid full name (2-100 characters).' });
     }
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(trimmedEmail)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       return res.status(400).json({ success: false, error: 'Please provide a valid email address.' });
     }
-
     if (trimmedSubject.length < 3 || trimmedSubject.length > 200) {
       return res.status(400).json({ success: false, error: 'Please provide a subject line (3-200 characters).' });
     }
-
     if (trimmedMessage.length < 10 || trimmedMessage.length > 5000) {
       return res.status(400).json({ success: false, error: 'Please provide a message with at least 10 characters.' });
     }
 
-    // Determine target department email
-    const targetEmail = cleanDepartment === 'partnerships' ? 'partners@artisanskart.in' : 'hello@artisanskart.in';
-    const departmentName = cleanDepartment === 'partnerships' ? 'Studio & Guild Partnerships' : 'Support & Buyer Support';
+    const siteSettings = await loadWebsiteSettings(supabaseReadClient);
+    const officialInbox =
+      cleanDepartment === 'partnerships'
+        ? siteSettings.partnershipsEmail || 'partners@artisanskart.in'
+        : siteSettings.supportEmail || 'hello@artisanskart.in';
+    const forwardingTarget =
+      String(process.env.MASTER_ADMIN_EMAIL || siteSettings.forwardingTargetEmail || 'ssumollah@gmail.com')
+        .trim()
+        .toLowerCase();
+    const departmentName =
+      cleanDepartment === 'partnerships' ? 'Studio & Guild Partnerships' : 'Support & Buyer Support';
 
-    const inquiryId = `inq_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const newRecord = {
-      id: inquiryId,
-      department: cleanDepartment,
-      departmentName,
-      targetEmail,
-      name: trimmedName,
-      email: trimmedEmail,
-      phone: String(phone || '').trim(),
-      subject: trimmedSubject,
-      message: trimmedMessage,
-      orderNumber: String(orderNumber || '').trim(),
-      studioName: String(studioName || '').trim(),
-      craftSpecialty: String(craftSpecialty || '').trim(),
-      status: 'new',
-      emailStatus: 'pending_smtp_setup',
-      createdAt: new Date().toISOString(),
-    };
+    // Deduplication check (10-minute window for identical payload fingerprint)
+    const fingerprint = crypto
+      .createHash('sha256')
+      .update(`${cleanDepartment}|${trimmedEmail}|${trimmedSubject.toLowerCase()}|${trimmedMessage.toLowerCase()}`)
+      .digest('hex');
 
-    // 1. Persist inquiry into Supabase site_settings
-    try {
-      const { data } = await supabaseAdmin
-        .from('site_settings')
-        .select('value')
-        .eq('key', 'contact_inquiries_v1')
-        .maybeSingle();
+    const writer = hasServiceRoleKey ? supabaseAdmin : supabaseReadClient;
+    const recentLogs = await readSettingKey<Array<{ fingerprint: string; createdAt: string; inquiryId: string }>>(
+      writer,
+      'email_dedup_v1',
+      []
+    );
+    const tenMinutesAgo = Date.now() - 10 * 60 * 1000;
+    const duplicate = recentLogs.find(
+      (entry) => entry.fingerprint === fingerprint && new Date(entry.createdAt).getTime() > tenMinutesAgo
+    );
 
-      const existingInquiries = (data?.value && Array.isArray(data.value)) ? data.value : [];
-      // Keep up to 500 recent inquiries
-      const updatedInquiries = [newRecord, ...existingInquiries].slice(0, 500);
-
-      await supabaseAdmin
-        .from('site_settings')
-        .upsert(
-          {
-            key: 'contact_inquiries_v1',
-            value: updatedInquiries,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'key' }
-        );
-    } catch (dbErr: any) {
-      console.warn('Notice storing contact inquiry in Supabase:', dbErr.message);
+    if (duplicate) {
+      return res.status(200).json({
+        success: true,
+        deduplicated: true,
+        inquiryId: duplicate.inquiryId,
+        department: cleanDepartment,
+        departmentEmail: officialInbox,
+        emailSent: true,
+        emailStatus: 'deduplicated_already_received',
+        message: `Your inquiry (${duplicate.inquiryId}) was already received moments ago. Our team will respond directly to ${trimmedEmail}.`,
+      });
     }
 
-    // 2. Dispatch real email via SMTP if credentials are configured
+    const inquiryId = `inq_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+
+    // Dispatch forwarded email cleanly directly to Master Admin inbox (ssumollah@gmail.com)
+    // so unconfigured domain mailboxes never cause bounce failures while keeping official branding customer-facing.
     let emailSent = false;
     let finalEmailStatus = 'pending_smtp_setup';
+    let mailErrorText = '';
 
-    if (process.env.SMTP_USER && process.env.SMTP_PASS) {
+    if (siteSettings.emailNotificationEnabled && process.env.SMTP_USER && process.env.SMTP_PASS) {
       try {
         const mailHtml = `
-          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #faf9f6; border: 1px solid #e7e0d8; border-radius: 16px; overflow: hidden; padding: 24px; color: #1e293b;">
+          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 620px; margin: 0 auto; background: #faf9f6; border: 1px solid #e7e0d8; border-radius: 16px; overflow: hidden; padding: 24px; color: #1e293b;">
             <div style="border-bottom: 2px solid #C85A32; padding-bottom: 12px; margin-bottom: 16px;">
-              <h2 style="margin: 0; color: #1e293b; font-size: 20px;">ArtisansKart — New Contact Inquiry</h2>
-              <p style="margin: 4px 0 0; color: #C85A32; font-weight: bold; font-size: 13px;">${escapeHtml(departmentName)} (${escapeHtml(targetEmail)})</p>
+              <h2 style="margin: 0; color: #1e293b; font-size: 20px;">ArtisansKart Support Forwarding</h2>
+              <p style="margin: 4px 0 0; color: #C85A32; font-weight: bold; font-size: 13px;">${escapeHtml(departmentName)} · Official Inbox: ${escapeHtml(officialInbox)} → ${escapeHtml(forwardingTarget)}</p>
             </div>
             <table style="width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 16px;">
-              <tr><td style="padding: 6px 0; color: #64748b; width: 140px;"><strong>Inquiry ID:</strong></td><td>${escapeHtml(inquiryId)}</td></tr>
-              <tr><td style="padding: 6px 0; color: #64748b;"><strong>Name:</strong></td><td>${escapeHtml(trimmedName)}</td></tr>
-              <tr><td style="padding: 6px 0; color: #64748b;"><strong>Email:</strong></td><td><a href="mailto:${escapeHtml(trimmedEmail)}" style="color: #C85A32;">${escapeHtml(trimmedEmail)}</a></td></tr>
+              <tr><td style="padding: 6px 0; color: #64748b; width: 150px;"><strong>Inquiry ID:</strong></td><td>${escapeHtml(inquiryId)}</td></tr>
+              <tr><td style="padding: 6px 0; color: #64748b;"><strong>Customer Name:</strong></td><td>${escapeHtml(trimmedName)}</td></tr>
+              <tr><td style="padding: 6px 0; color: #64748b;"><strong>Customer Email:</strong></td><td><a href="mailto:${escapeHtml(trimmedEmail)}" style="color: #C85A32;">${escapeHtml(trimmedEmail)}</a></td></tr>
               ${phone ? `<tr><td style="padding: 6px 0; color: #64748b;"><strong>Phone:</strong></td><td>${escapeHtml(phone)}</td></tr>` : ''}
               ${orderNumber ? `<tr><td style="padding: 6px 0; color: #64748b;"><strong>Order Number:</strong></td><td>${escapeHtml(orderNumber)}</td></tr>` : ''}
               ${studioName ? `<tr><td style="padding: 6px 0; color: #64748b;"><strong>Studio / Guild:</strong></td><td>${escapeHtml(studioName)}</td></tr>` : ''}
@@ -5969,40 +7149,79 @@ app.post('/api/contact/submit', async (req: Request, res: Response) => {
               <h4 style="margin: 0 0 8px; color: #64748b; font-size: 12px; text-transform: uppercase;">Message:</h4>
               <p style="margin: 0; font-size: 14px; line-height: 1.6; white-space: pre-wrap; color: #334155;">${escapeHtml(trimmedMessage)}</p>
             </div>
-            <p style="font-size: 12px; color: #94a3b8; margin: 0; text-align: center;">Received at ${escapeHtml(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }))} IST</p>
+            <p style="font-size: 12px; color: #64748b; margin: 0;">Hit Reply in Gmail to respond directly to ${escapeHtml(trimmedEmail)}.</p>
           </div>
         `;
 
         await transporter.sendMail({
-          from: `"ArtisansKart Inquiries" <${process.env.SMTP_USER}>`,
-          to: targetEmail,
+          from: `"${siteSettings.siteName || 'ArtisansKart'} Support" <${process.env.SMTP_USER}>`,
+          to: forwardingTarget,
           replyTo: `${trimmedName} <${trimmedEmail}>`,
-          bcc: process.env.MASTER_ADMIN_EMAIL || 'ssumollah@gmail.com',
-          subject: `[${departmentName}] ${trimmedSubject}`,
-          text: `Inquiry ID: ${inquiryId}\nFrom: ${trimmedName} (${trimmedEmail})\nDepartment: ${departmentName} (${targetEmail})\nSubject: ${trimmedSubject}\n\nMessage:\n${trimmedMessage}`,
+          subject: `[ArtisansKart · ${officialInbox}] ${trimmedSubject}`,
+          text: `Inquiry ID: ${inquiryId}\nOfficial Inbox: ${officialInbox}\nFrom: ${trimmedName} (${trimmedEmail})\nSubject: ${trimmedSubject}\n\n${trimmedMessage}`,
           html: mailHtml,
         });
 
         emailSent = true;
         finalEmailStatus = 'sent';
-        console.log(`📧 [Contact Email Dispatched to ${targetEmail} for inquiry ${inquiryId}]`);
       } catch (mailErr: any) {
-        console.warn(`[Contact Email Notice]: Failed to dispatch via SMTP (${mailErr.message}), inquiry safely stored in database.`);
-        finalEmailStatus = `smtp_error: ${mailErr.message}`;
+        mailErrorText = mailErr?.message || 'SMTP send failed';
+        finalEmailStatus = `smtp_error: ${mailErrorText}`;
       }
-    } else {
-      console.log(`ℹ️ [Contact Inquiry Stored]: ID ${inquiryId} saved in Supabase for ${targetEmail}. (SMTP credentials not configured in environment).`);
+    }
+
+    const newRecord = {
+      id: inquiryId,
+      department: cleanDepartment,
+      departmentName,
+      targetEmail: officialInbox,
+      forwardedTo: forwardingTarget,
+      name: trimmedName,
+      email: trimmedEmail,
+      phone: String(phone || '').trim(),
+      subject: trimmedSubject,
+      message: trimmedMessage,
+      orderNumber: String(orderNumber || '').trim(),
+      studioName: String(studioName || '').trim(),
+      craftSpecialty: String(craftSpecialty || '').trim(),
+      status: 'new',
+      emailStatus: finalEmailStatus,
+      createdAt: new Date().toISOString(),
+    };
+
+    if (hasServiceRoleKey) {
+      try {
+        const existingInquiries = await readSettingKey<any[]>(supabaseAdmin, 'contact_inquiries_v1', []);
+        await writeSettingKey(supabaseAdmin, 'contact_inquiries_v1', [newRecord, ...existingInquiries].slice(0, 500));
+
+        await writeSettingKey(
+          supabaseAdmin,
+          'email_dedup_v1',
+          [{ fingerprint, inquiryId, createdAt: newRecord.createdAt }, ...recentLogs.filter((l) => new Date(l.createdAt).getTime() > tenMinutesAgo)].slice(0, 200)
+        );
+
+        await supabaseAdmin.from('support_email_logs').insert({
+          inquiry_id: inquiryId,
+          fingerprint,
+          sender_email: trimmedEmail,
+          intended_inbox: officialInbox,
+          forwarded_to: forwardingTarget,
+          subject: trimmedSubject,
+          delivery_status: finalEmailStatus,
+          error_message: mailErrorText || null,
+        });
+      } catch {}
     }
 
     const responseMsg = emailSent
-      ? `Thank you! Your message has been sent to our team at ${targetEmail}. We will review and reply within 4 hours.`
-      : `Thank you! Your inquiry has been securely registered in our system (ID: ${inquiryId}). Our coordinator team will review your message and reply directly to ${trimmedEmail}.`;
+      ? `Thank you! Your message to ${officialInbox} has been received and forwarded to our support desk.`
+      : `Thank you! Your inquiry has been securely registered in our system (ID: ${inquiryId}) for ${officialInbox}. Our team will review and reply directly to ${trimmedEmail}.`;
 
     return res.status(201).json({
       success: true,
       inquiryId,
       department: cleanDepartment,
-      departmentEmail: targetEmail,
+      departmentEmail: officialInbox,
       emailSent,
       emailStatus: finalEmailStatus,
       message: responseMsg,
@@ -6011,36 +7230,171 @@ app.post('/api/contact/submit', async (req: Request, res: Response) => {
     console.error('❌ [/api/contact/submit Error]:', err.message);
     return res.status(500).json({ success: false, error: err.message || 'Failed to submit inquiry.' });
   }
-});
+}
+
+app.post('/api/contact/submit', handleSupportForwardSubmission);
+app.post('/api/helpline/forward', handleSupportForwardSubmission);
 
 app.get('/api/contact/inquiries', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
-    const authCheck = await verifyMasterAdmin(req);
-    if (!authCheck.authorized) {
-      return res.status(403).json({ success: false, error: 'Unauthorized: Admin privileges required.' });
+    const access = await verifyAdminAccess(req, 'email_support');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error || 'Unauthorized.' });
     }
-
-    const { data, error } = await supabaseAdmin
-      .from('site_settings')
-      .select('value')
-      .eq('key', 'contact_inquiries_v1')
-      .maybeSingle();
-
-    if (error) {
-      return res.status(500).json({ success: false, error: error.message });
-    }
-
-    const inquiries = (data?.value && Array.isArray(data.value)) ? data.value : [];
+    const inquiries = await readSettingKey<any[]>(supabaseAdmin, 'contact_inquiries_v1', []);
     return res.json({ success: true, count: inquiries.length, inquiries });
   } catch (err: any) {
-    console.error('❌ [GET /api/contact/inquiries Error]:', err.message);
     return res.status(500).json({ success: false, error: err.message });
   }
 });
 
+app.post('/api/admin/contact-inquiries/update', async (req: Request, res: Response) => {
+  try {
+    const access = await verifyAdminAccess(req, 'email_support');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const { id, status } = req.body || {};
+    if (!id || !['new', 'reviewed', 'resolved'].includes(status)) {
+      return res.status(400).json({ success: false, error: 'Inquiry id and valid status required.' });
+    }
+    const existing = await readSettingKey<any[]>(supabaseAdmin, 'contact_inquiries_v1', []);
+    const updated = existing.map((inq) => (inq.id === id ? { ...inq, status } : inq));
+    await writeSettingKey(supabaseAdmin, 'contact_inquiries_v1', updated);
+    return res.json({ success: true, inquiries: updated });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/admin/email-settings', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const access = await verifyAdminAccess(req, 'email_support');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const settings = await loadWebsiteSettings(supabaseAdmin);
+    let emailLogs: any[] = [];
+    try {
+      const { data } = await supabaseAdmin.from('support_email_logs').select('*').order('created_at', { ascending: false }).limit(30);
+      if (Array.isArray(data)) emailLogs = data;
+    } catch {}
+
+    return res.json({
+      success: true,
+      emailSettings: {
+        supportEmail: settings.supportEmail,
+        partnershipsEmail: settings.partnershipsEmail,
+        helplinePhone: settings.helplinePhone,
+        forwardingTargetEmail: settings.forwardingTargetEmail,
+        emailNotificationEnabled: settings.emailNotificationEnabled,
+        autoReplyEnabled: settings.autoReplyEnabled,
+      },
+      smtpStatus: getSmtpHealthStatus(),
+      dnsChecklist: [
+        { record: 'SPF (TXT)', value: 'v=spf1 include:_spf.mx.cloudflare.net include:_spf.google.com ~all', purpose: 'Authorize email routing/SMTP relay for artisanskart.in' },
+        { record: 'DKIM (TXT)', value: 'Configured via your email/SMTP provider domain key', purpose: 'Cryptographic domain signature preventing spam-folder filtering' },
+        { record: 'DMARC (TXT)', value: 'v=DMARC1; p=quarantine; rua=mailto:ssumollah@gmail.com', purpose: 'Protect hello@artisanskart.in from spoofing' },
+        { record: 'Email Routing (MX)', value: 'Forward hello@artisanskart.in & partners@artisanskart.in -> ssumollah@gmail.com', purpose: 'Routes external direct emails into your Master Admin Gmail inbox' },
+      ],
+      emailLogs,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/email-settings', async (req: Request, res: Response) => {
+  try {
+    const access = await verifyAdminAccess(req, 'email_support');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const existing = await loadWebsiteSettings(supabaseAdmin);
+    const body = req.body || {};
+    const saved = await saveWebsiteSettings(supabaseAdmin, {
+      ...existing,
+      supportEmail: body.supportEmail ?? existing.supportEmail,
+      partnershipsEmail: body.partnershipsEmail ?? existing.partnershipsEmail,
+      helplinePhone: body.helplinePhone ?? existing.helplinePhone,
+      forwardingTargetEmail: body.forwardingTargetEmail ?? existing.forwardingTargetEmail,
+      emailNotificationEnabled: body.emailNotificationEnabled !== undefined ? Boolean(body.emailNotificationEnabled) : existing.emailNotificationEnabled,
+      autoReplyEnabled: body.autoReplyEnabled !== undefined ? Boolean(body.autoReplyEnabled) : existing.autoReplyEnabled,
+    });
+
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: 'email_settings.update',
+      entityType: 'website_settings',
+      summary: `Updated email forwarding settings (${saved.supportEmail} -> ${saved.forwardingTargetEmail})`,
+    });
+
+    return res.json({ success: true, settings: saved });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/email/test', async (req: Request, res: Response) => {
+  try {
+    const access = await verifyAdminAccess(req, 'email_support');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+
+    const smtp = getSmtpHealthStatus();
+    const settings = await loadWebsiteSettings(supabaseAdmin);
+    const targetEmail = String(req.body?.targetEmail || settings.forwardingTargetEmail || 'ssumollah@gmail.com').trim().toLowerCase();
+
+    if (!smtp.configured) {
+      return res.status(400).json({
+        success: false,
+        emailSent: false,
+        status: 'smtp_not_configured',
+        smtpStatus: smtp,
+        error: `SMTP credentials are missing (${smtp.missingEnvVars.join(', ')}). Configure SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS in Vercel environment variables to dispatch live test emails.`,
+      });
+    }
+
+    await transporter.sendMail({
+      from: `"${settings.siteName} Support Test" <${process.env.SMTP_USER}>`,
+      to: targetEmail,
+      replyTo: settings.supportEmail || 'hello@artisanskart.in',
+      subject: `[ArtisansKart Test] Support Email Forwarding Verification`,
+      text: `Verification message from ArtisansKart Master Admin Control Center.\n\nOfficial Support Inbox: ${settings.supportEmail}\nForwarding Target: ${targetEmail}\nTimestamp: ${new Date().toISOString()}`,
+    });
+
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: 'email.test_sent',
+      entityType: 'email_settings',
+      summary: `Dispatched verification test email to ${targetEmail}`,
+    });
+
+    return res.json({
+      success: true,
+      emailSent: true,
+      status: 'sent',
+      message: `Test email dispatched successfully to ${targetEmail}.`,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      emailSent: false,
+      status: 'smtp_error',
+      error: `SMTP dispatch error: ${err?.message || 'Unknown error'}`,
+    });
+  }
+});
+
 // -------------------------------------------------------------
-// Public Real Reviews Storage & Query (/api/reviews)
-// Never invents ratings or reviews; computes strictly from genuine submissions.
+// Public Real Reviews Storage & Admin Moderation (/api/reviews & /api/admin/reviews*)
 // -------------------------------------------------------------
 interface PersistedReview {
   id: string;
@@ -6053,6 +7407,7 @@ interface PersistedReview {
   rating: number;
   comment: string;
   verifiedPurchase: boolean;
+  status?: 'approved' | 'hidden';
   createdAt: string;
 }
 
@@ -6102,6 +7457,7 @@ async function savePersistedReviews(reviews: PersistedReview[]): Promise<void> {
 }
 
 app.get('/api/reviews', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
     const productIdParam = Number(req.query.productId);
     const productUuidParam = String(req.query.productUuid || '').trim();
@@ -6109,6 +7465,7 @@ app.get('/api/reviews', async (req: Request, res: Response) => {
 
     const allReviews = await loadPersistedReviews();
     const filtered = allReviews.filter((r) => {
+      if (r.status === 'hidden') return false;
       if (productIdParam && Number(r.productId) !== productIdParam && (!productUuidParam || r.productUuid !== productUuidParam)) {
         return false;
       }
@@ -6127,12 +7484,7 @@ app.get('/api/reviews', async (req: Request, res: Response) => {
         ? Math.round((filtered.reduce((s, r) => s + Number(r.rating || 0), 0) / reviewCount) * 10) / 10
         : 0;
 
-    return res.json({
-      success: true,
-      count: reviewCount,
-      averageRating,
-      reviews: filtered,
-    });
+    return res.json({ success: true, count: reviewCount, averageRating, reviews: filtered });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -6141,17 +7493,7 @@ app.get('/api/reviews', async (req: Request, res: Response) => {
 app.post('/api/reviews', async (req: Request, res: Response) => {
   try {
     const authContext = await getOptionalAuthContext(req);
-    const {
-      productId,
-      productUuid,
-      productTitle,
-      makerSlug,
-      authorName,
-      authorCity,
-      rating,
-      comment,
-      orderNumber,
-    } = req.body || {};
+    const { productId, productUuid, productTitle, makerSlug, authorName, authorCity, rating, comment, orderNumber } = req.body || {};
 
     const cleanName = String(authorName || authContext?.profile?.full_name || '').trim();
     const cleanComment = String(comment || '').trim();
@@ -6170,14 +7512,14 @@ app.post('/api/reviews', async (req: Request, res: Response) => {
 
     let verifiedPurchase = false;
     const cleanOrderNum = String(orderNumber || '').trim();
-    if (cleanOrderNum || authContext?.user?.id || authContext?.user?.email) {
+    if (cleanOrderNum || authContext?.user?.id) {
       try {
         if (hasServiceRoleKey) {
           let orderMatch: any = null;
           if (cleanOrderNum) {
             const { data } = await supabaseAdmin
               .from('orders')
-              .select('id, order_number, customer_id, customer_email, order_items(product_id, title)')
+              .select('id, order_number, order_items(product_id, title)')
               .ilike('order_number', cleanOrderNum)
               .maybeSingle();
             orderMatch = data;
@@ -6197,9 +7539,7 @@ app.post('/api/reviews', async (req: Request, res: Response) => {
               );
             }
           }
-          if (orderMatch) {
-            verifiedPurchase = true;
-          }
+          if (orderMatch) verifiedPurchase = true;
         }
       } catch {}
     }
@@ -6215,12 +7555,12 @@ app.post('/api/reviews', async (req: Request, res: Response) => {
       rating: numRating,
       comment: cleanComment,
       verifiedPurchase,
+      status: 'approved',
       createdAt: new Date().toISOString(),
     };
 
     const existing = await loadPersistedReviews();
-    const updated = [reviewRecord, ...existing];
-    await savePersistedReviews(updated);
+    await savePersistedReviews([reviewRecord, ...existing]);
 
     return res.status(201).json({ success: true, review: reviewRecord });
   } catch (err: any) {
@@ -6228,10 +7568,54 @@ app.post('/api/reviews', async (req: Request, res: Response) => {
   }
 });
 
+app.get('/api/admin/reviews', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const access = await verifyAdminAccess(req, 'reviews');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const reviews = await loadPersistedReviews();
+    return res.json({ success: true, reviews });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/reviews/moderate', async (req: Request, res: Response) => {
+  try {
+    const access = await verifyAdminAccess(req, 'reviews');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+    const { id, action } = req.body || {};
+    if (!id || !['approve', 'hide', 'delete'].includes(action)) {
+      return res.status(400).json({ success: false, error: 'Review ID and action (approve/hide/delete) required.' });
+    }
+    let existing = await loadPersistedReviews();
+    if (action === 'delete') {
+      existing = existing.filter((r) => r.id !== id);
+    } else {
+      existing = existing.map((r) => (r.id === id ? { ...r, status: action === 'approve' ? 'approved' : 'hidden' } : r));
+    }
+    await savePersistedReviews(existing);
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      action: `review.${action}`,
+      entityType: 'review',
+      entityId: id,
+      summary: `Review moderation (${action}) on review ${id}`,
+    });
+    return res.json({ success: true, reviews: existing });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // -------------------------------------------------------------
 // Maker Studio Photo Privacy Preferences (/api/maker/privacy)
-// Allows makers to hide/show their personal profile photo publicly.
-// Stored cleanly by non-PII user UUID & studio slug (no email PII stored).
 // -------------------------------------------------------------
 interface MakerPrivacyPref {
   hidePhoto: boolean;
@@ -6346,12 +7730,7 @@ app.get('/api/maker/privacy', async (req: Request, res: Response) => {
       name: callerName,
     });
 
-    return res.json({
-      success: true,
-      hidePhoto,
-      avatarUrl,
-      makerSlug: targetSlug,
-    });
+    return res.json({ success: true, hidePhoto, avatarUrl, makerSlug: targetSlug });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -6402,14 +7781,11 @@ app.post('/api/maker/privacy', async (req: Request, res: Response) => {
     if (targetSlug) privacyMap[`slug:${targetSlug}`] = pref;
 
     await saveMakerPrivacyMap(privacyMap);
+    try {
+      await supabaseAdmin.from('profiles').update({ hide_photo: hidePhoto }).eq('id', targetId);
+    } catch {}
 
-    console.log(`🔒 [Maker Privacy Updated] ${targetName || targetId}: hidePhoto=${hidePhoto}`);
-
-    return res.json({
-      success: true,
-      hidePhoto,
-      makerSlug: targetSlug,
-    });
+    return res.json({ success: true, hidePhoto, makerSlug: targetSlug });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -6417,23 +7793,23 @@ app.post('/api/maker/privacy', async (req: Request, res: Response) => {
 
 // -------------------------------------------------------------
 // Public Non-PII Maker Directory & Storefronts (/api/makers/public)
-// Builds real creator storefronts without leaking emails, phones, or payout UPIs.
-// Respects maker photo privacy preferences (omits avatarUrl when hidePhoto=true).
+// Live-synced with Admin maker edits & product reassignments (no-store caching)
 // -------------------------------------------------------------
 async function buildPublicMakersDirectory() {
-  const [{ data: dbProducts }, { data: dbProfiles }, { data: dbApps }, allReviews, privacyMap] = await Promise.all([
+  const [{ data: dbProducts }, { data: dbProfiles }, { data: dbApps }, allReviews, privacyMap, makerExtMap] = await Promise.all([
     supabaseReadClient.from('products').select('*').order('created_at', { ascending: false }),
     hasServiceRoleKey
-      ? supabaseAdmin.from('profiles').select('id, full_name, role, school, bio, avatar_url').in('role', ['maker', 'admin'])
-      : supabaseReadClient.from('profiles').select('id, full_name, role, school, bio, avatar_url').eq('role', 'maker'),
+      ? supabaseAdmin.from('profiles').select('*').in('role', ['maker', 'admin'])
+      : supabaseReadClient.from('profiles').select('*').eq('role', 'maker'),
     hasServiceRoleKey
       ? supabaseAdmin.from('maker_applications').select('user_id, applicant_name, studio_name, craft_type, status').eq('status', 'approved')
       : Promise.resolve({ data: [] as any[] }),
     loadPersistedReviews(),
     loadMakerPrivacyMap(),
+    readSettingKey<Record<string, any>>(supabaseReadClient, 'maker_profiles_ext_v1', {}),
   ]);
 
-  const products = (dbProducts || []).filter((p: any) => p.is_published !== false).map(mapDbRowToProduct);
+  const products = (dbProducts || []).filter((p: any) => p.is_published !== false && p.visibility !== 'hidden').map(mapDbRowToProduct);
   const profiles = Array.isArray(dbProfiles) ? dbProfiles : [];
   const approvedApps = Array.isArray(dbApps) ? dbApps : [];
 
@@ -6451,54 +7827,62 @@ async function buildPublicMakersDirectory() {
 
   const storefrontMap = new Map<string, any>();
 
-  // First seed storefronts from approved maker profiles
+  // First seed storefronts from active maker profiles
   for (const prof of profiles) {
     if (String(prof.role || '').toLowerCase() !== 'maker') continue;
+    const ext = makerExtMap[prof.id] || {};
+    if (prof.is_active === false || ext.isActive === false) continue;
+
     const displayName = String(prof.full_name || 'Artisan Creator').trim();
     const slug = toUrlSlug(displayName) || `maker-${String(prof.id).slice(0, 8)}`;
     const appInfo = approvedApps.find((a: any) => String(a.user_id) === String(prof.id));
-    const hidePhoto = isMakerPhotoHidden(privacyMap, {
-      userId: String(prof.id),
-      slug,
-      name: displayName,
-    });
+    const hidePhoto = Boolean(
+      prof.hide_photo ||
+        ext.hidePhoto ||
+        isMakerPhotoHidden(privacyMap, { userId: String(prof.id), slug, name: displayName })
+    );
 
     storefrontMap.set(slug, {
       id: prof.id,
       slug,
       name: displayName,
       studio: String(prof.school || appInfo?.studio_name || 'Independent Craft Studio').trim(),
-      craftSpecialty: String(appInfo?.craft_type || 'Handmade Artisan Crafts').trim(),
+      craftSpecialty: String(prof.craft_specialty || ext.craftSpecialty || appInfo?.craft_type || 'Handmade Artisan Crafts').trim(),
       bio: String(prof.bio || '').trim(),
       avatarUrl: hidePhoto ? '' : (prof.avatar_url || ''),
+      studioLogoUrl: String(prof.studio_logo_url || ext.studioLogoUrl || '').trim(),
       hidePhoto,
       isApproved: true,
       products: [] as any[],
     });
   }
 
-  // Group all published products under their maker storefront
+  // Group all published products under their current assigned maker storefront
   for (const prod of products) {
     const linkedProfile = prod.makerId ? profileById.get(String(prod.makerId)) : null;
+    const ext = linkedProfile ? makerExtMap[linkedProfile.id] || {} : {};
+    if (linkedProfile && (linkedProfile.is_active === false || ext.isActive === false)) continue;
+
     const makerName = String(linkedProfile?.full_name || prod.maker || 'Independent Artisan').trim();
     const slug = toUrlSlug(makerName) || 'independent-artisan';
 
     let entry = storefrontMap.get(slug);
     if (!entry) {
       const isApproved = Boolean(prod.makerId && approvedUserIds.has(String(prod.makerId)));
-      const hidePhoto = isMakerPhotoHidden(privacyMap, {
-        userId: String(prod.makerId || ''),
-        slug,
-        name: makerName,
-      });
+      const hidePhoto = Boolean(
+        linkedProfile?.hide_photo ||
+          ext.hidePhoto ||
+          isMakerPhotoHidden(privacyMap, { userId: String(prod.makerId || ''), slug, name: makerName })
+      );
       entry = {
         id: prod.makerId || slug,
         slug,
         name: makerName,
         studio: String(linkedProfile?.school || prod.school || 'Independent Craft Studio').trim(),
-        craftSpecialty: prod.category || 'Handmade Crafts',
+        craftSpecialty: String(linkedProfile?.craft_specialty || ext.craftSpecialty || prod.category || 'Handmade Crafts').trim(),
         bio: String(linkedProfile?.bio || '').trim(),
         avatarUrl: hidePhoto ? '' : (linkedProfile?.avatar_url || ''),
+        studioLogoUrl: String(linkedProfile?.studio_logo_url || ext.studioLogoUrl || '').trim(),
         hidePhoto,
         isApproved,
         products: [] as any[],
@@ -6512,10 +7896,12 @@ async function buildPublicMakersDirectory() {
     }
   }
 
+  const visibleReviews = allReviews.filter((r) => r.status !== 'hidden');
+
   const storefronts = Array.from(storefrontMap.values()).map((s) => {
     const makerProductIds = new Set(s.products.map((p: any) => Number(p.id)));
     const makerProductUuids = new Set(s.products.map((p: any) => String(p.uuid || '')));
-    const matchingReviews = allReviews.filter(
+    const matchingReviews = visibleReviews.filter(
       (r) =>
         r.makerSlug === s.slug ||
         makerProductIds.has(Number(r.productId)) ||
@@ -6544,14 +7930,14 @@ async function buildPublicMakersDirectory() {
     approvedMakersCount: approvedUserIds.size,
     activeMakersCount: storefronts.filter((s) => s.productsCount > 0).length,
     totalMakersProfilesCount: profiles.filter((p: any) => String(p.role || '').toLowerCase() === 'maker').length,
-    verifiedReviewsCount: allReviews.length,
+    verifiedReviewsCount: visibleReviews.length,
   };
 }
 
 app.get('/api/makers/public', async (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
     const directory = await buildPublicMakersDirectory();
-    res.setHeader('Cache-Control', 'public, max-age=10, must-revalidate');
     return res.json({
       success: true,
       count: directory.storefronts.length,
@@ -6563,6 +7949,7 @@ app.get('/api/makers/public', async (_req: Request, res: Response) => {
 });
 
 app.get('/api/makers/public/:slug', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
     const targetSlug = toUrlSlug(String(req.params.slug || ''));
     const directory = await buildPublicMakersDirectory();
@@ -6574,7 +7961,6 @@ app.get('/api/makers/public/:slug', async (req: Request, res: Response) => {
       return res.status(404).json({ success: false, error: 'Maker storefront not found.' });
     }
 
-    res.setHeader('Cache-Control', 'public, max-age=10, must-revalidate');
     return res.json({ success: true, maker: matched });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -6586,13 +7972,13 @@ app.get('/api/makers/public/:slug', async (req: Request, res: Response) => {
 // Strictly factual DB-derived counts without inflated or invented claims.
 // -------------------------------------------------------------
 app.get('/api/marketplace/stats', async (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
     const [directory, makerEarningPercent] = await Promise.all([
       buildPublicMakersDirectory(),
       getAuthoritativeMakerCommissionPercent(),
     ]);
 
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     return res.json({
       success: true,
       stats: {

@@ -35,6 +35,7 @@ import {
   saveCustomerAddress,
   createOrderRecord,
   validateCouponCode,
+  validateCouponCodeAsync,
   findProductBySlugOrId,
   lookupPostalPincode,
   checkCourierAvailability,
@@ -44,7 +45,7 @@ import { SEO } from '../components/SEO';
 export const CheckoutPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { cart, products, currentUser, userRole, confirmCheckout, showToast, makerEarningPercent, addToCart, changeQty } = useApp();
+  const { cart, products, currentUser, userRole, confirmCheckout, showToast, makerEarningPercent, addToCart, changeQty, websiteSettings } = useApp();
 
   // URL query params for direct "Order Now"
   const directProductSlug = searchParams.get('product');
@@ -123,6 +124,8 @@ export const CheckoutPage: React.FC = () => {
   const [couponInput, setCouponInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<string>('');
   const [couponDiscount, setCouponDiscount] = useState<number>(0);
+  const [couponWaivesPackaging, setCouponWaivesPackaging] = useState<boolean>(false);
+  const [couponWaivesShipping, setCouponWaivesShipping] = useState<boolean>(false);
 
   // Payment method: Razorpay only (Cash on delivery is strictly disabled)
   const [paymentMethod] = useState<'razorpay'>('razorpay');
@@ -335,55 +338,82 @@ export const CheckoutPage: React.FC = () => {
     return items;
   }, [cart, products, directProduct, directQtyParam]);
 
-  // Pricing calculations
+  // Pricing calculations synchronized with Website Settings
   const itemsSubtotal = checkoutItems.reduce((sum, item) => sum + item.subtotal, 0);
 
   const [shippingFee, setShippingFee] = useState(0);
-  // Fixed packaging fee (Flat ₹30 per order, or ₹0 if test coupons applied)
-  const FIXED_PACKAGING_FEE = 30;
+  const currencySymbol = websiteSettings?.currencySymbol || '₹';
+  const FIXED_PACKAGING_FEE = Number(websiteSettings?.packagingFee ?? 30);
+  const FREE_SHIPPING_THRESHOLD = Number(websiteSettings?.freeShippingThreshold ?? 499);
+  const STANDARD_SHIPPING_FEE = Number(websiteSettings?.shippingFee ?? 49);
   const isTestCoupon = ['RAZORPAYTEST', 'TEST100', 'FREE100', 'RAZORPAY1', 'TEST1'].includes(appliedCoupon);
-  const packagingFee = isTestCoupon ? 0 : FIXED_PACKAGING_FEE;
-  const isFreeDelivery = itemsSubtotal >= 499;
-  const calculatedShipping = isFreeDelivery ? 0 : (shippingFee > 0 ? shippingFee : 49);
-  const effectiveShippingFee = isTestCoupon ? 0 : calculatedShipping;
+  const packagingFee = isTestCoupon || couponWaivesPackaging ? 0 : FIXED_PACKAGING_FEE;
+  const isFreeDelivery = itemsSubtotal >= FREE_SHIPPING_THRESHOLD;
+  const calculatedShipping = isFreeDelivery ? 0 : (shippingFee > 0 ? shippingFee : STANDARD_SHIPPING_FEE);
+  const effectiveShippingFee = isTestCoupon || couponWaivesShipping ? 0 : calculatedShipping;
   const grandTotal = Math.max(0, itemsSubtotal + packagingFee + effectiveShippingFee - couponDiscount);
-  const formatINR = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
+  const formatINR = (n: number) => `${currencySymbol}${Math.round(n).toLocaleString('en-IN')}`;
 
-  // Coupon handling
-  const handleApplyCoupon = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!couponInput.trim()) return;
-    const result = validateCouponCode(couponInput, itemsSubtotal);
+  // Dynamic server-backed coupon handling (supports Supabase CMS coupons & fallback test coupons)
+  const applyCouponByCode = async (rawCode: string) => {
+    const clean = rawCode.trim();
+    if (!clean) return;
+    const result = await validateCouponCodeAsync(clean, itemsSubtotal);
     if (result.isValid) {
       setAppliedCoupon(result.code);
       setCouponDiscount(result.discountAmount);
+      setCouponWaivesPackaging(Boolean((result as any).waivePackaging));
+      setCouponWaivesShipping(Boolean((result as any).waiveShipping));
       showToast(result.message, 'tag');
     } else {
       showToast(result.message || 'Invalid coupon code', 'alert-circle');
     }
   };
 
+  const handleApplyCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await applyCouponByCode(couponInput);
+  };
+
   const handleRemoveCoupon = () => {
     setAppliedCoupon('');
     setCouponDiscount(0);
+    setCouponWaivesPackaging(false);
+    setCouponWaivesShipping(false);
     setCouponInput('');
     showToast('Coupon removed.', 'tag');
   };
 
   // Dynamically re-evaluate applied coupon if itemsSubtotal changes
   useEffect(() => {
+    let active = true;
     if (appliedCoupon && itemsSubtotal > 0) {
-      const result = validateCouponCode(appliedCoupon, itemsSubtotal);
-      if (result.isValid) {
-        setCouponDiscount(result.discountAmount);
-      } else {
-        setAppliedCoupon('');
-        setCouponDiscount(0);
-        showToast(result.message || 'Coupon not applicable for current cart subtotal.', 'info');
-      }
+      validateCouponCodeAsync(appliedCoupon, itemsSubtotal)
+        .then((result) => {
+          if (!active) return;
+          if (result.isValid) {
+            setCouponDiscount(result.discountAmount);
+            setCouponWaivesPackaging(Boolean((result as any).waivePackaging));
+            setCouponWaivesShipping(Boolean((result as any).waiveShipping));
+          } else {
+            setAppliedCoupon('');
+            setCouponDiscount(0);
+            setCouponWaivesPackaging(false);
+            setCouponWaivesShipping(false);
+            showToast(result.message || 'Coupon not applicable for current cart subtotal.', 'info');
+          }
+        })
+        .catch(() => {
+          if (!active) return;
+          const fallback = validateCouponCode(appliedCoupon, itemsSubtotal);
+          if (fallback.isValid) setCouponDiscount(fallback.discountAmount);
+        });
     } else if (itemsSubtotal === 0) {
       setCouponDiscount(0);
     }
+    return () => {
+      active = false;
+    };
   }, [itemsSubtotal, appliedCoupon]);
 
   // Order Submission with Server Validation & Pre-payment Database Persistence
@@ -1275,12 +1305,7 @@ export const CheckoutPage: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setCouponInput('RAZORPAYTEST');
-                        const res = validateCouponCode('RAZORPAYTEST', itemsSubtotal);
-                        if (res.isValid) {
-                          setAppliedCoupon(res.code);
-                          setCouponDiscount(res.discountAmount);
-                          showToast(res.message, 'sparkles');
-                        }
+                        applyCouponByCode('RAZORPAYTEST');
                       }}
                       className="px-2 py-0.5 rounded-md bg-[#C85A32]/10 text-[#C85A32] font-mono font-bold hover:bg-[#C85A32]/20 transition cursor-pointer"
                       title="Apply 100% discount for testing"
@@ -1291,12 +1316,7 @@ export const CheckoutPage: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setCouponInput('RAZORPAY1');
-                        const res = validateCouponCode('RAZORPAY1', itemsSubtotal);
-                        if (res.isValid) {
-                          setAppliedCoupon(res.code);
-                          setCouponDiscount(res.discountAmount);
-                          showToast(res.message, 'sparkles');
-                        }
+                        applyCouponByCode('RAZORPAY1');
                       }}
                       className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono font-bold hover:bg-slate-200 transition cursor-pointer"
                       title="Apply ₹1 token charge for Razorpay gateway testing"

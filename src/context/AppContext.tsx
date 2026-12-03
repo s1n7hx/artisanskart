@@ -9,14 +9,29 @@ import {
   UserAccount,
   UserRole,
   UserStatus,
+  WebsiteSettings,
+  HomepageConfig,
+  NavigationLinkItem,
+  CategoryItem,
+  CollectionItem,
+  CmsPageRecord,
 } from '../types';
 import { PRODUCTS, INITIAL_ORDERS, DEFAULT_HERO_CONTENT, DEFAULT_ANIMATION_SETTINGS } from '../data';
+import {
+  DEFAULT_WEBSITE_SETTINGS_CLIENT,
+  DEFAULT_HOMEPAGE_CONFIG_CLIENT,
+  DEFAULT_NAVIGATION_LINKS_CLIENT,
+  DEFAULT_CATEGORIES_CLIENT,
+  DEFAULT_COLLECTIONS_CLIENT,
+  DEFAULT_CMS_PAGES_CLIENT,
+} from '../constants/cmsDefaults';
 import {
   WordPressConfig,
   DEFAULT_WP_CONFIG,
   fetchWordPressContent,
 } from '../services/wordpress';
 import { updateOrderStatusWithLifecycle, mapSupabaseOrderRowToOrder, getStoredOrders } from '../services/ecommerce';
+import { fetchSiteBundle } from '../services/adminApi';
 import {
   supabase,
   signInWithGoogle as supabaseSignInWithGoogle,
@@ -31,11 +46,9 @@ import {
   deleteProductFromSupabase,
   updateUserRole as updateSupabaseUserRole,
   updateUserStatus as updateSupabaseUserStatus,
-  updateUserRoleAndStatus as updateSupabaseUserRoleAndStatus,
   ensureUserProfile,
   getProfile,
   authorizeNewEmail,
-  deauthorizeEmail,
   deleteUserAccountApi,
   fetchMarketplaceStats,
   MarketplaceStats,
@@ -114,10 +127,20 @@ interface AppContextType {
   setIsWpModalOpen: (open: boolean) => void;
   selectedProductIdForEdit: number | null;
   openEditorForProduct: (id: number) => void;
-  updateProduct: (updated: Product) => void;
-  addNewProduct: (product: Product) => void;
-  deleteProduct: (id: number) => void;
+  updateProduct: (updated: Product) => Promise<boolean>;
+  addNewProduct: (product: Product) => Promise<boolean>;
+  deleteProduct: (id: number | string) => Promise<void>;
   resetProductsToDefault: () => void;
+
+  // Master Admin CMS, Collections, Categories & Global Settings
+  websiteSettings: WebsiteSettings;
+  homepageConfig: HomepageConfig;
+  navigationLinks: NavigationLinkItem[];
+  categories: CategoryItem[];
+  collections: CollectionItem[];
+  cmsPages: Record<string, CmsPageRecord>;
+  refreshSiteBundle: () => Promise<void>;
+  refreshCatalogAndMakers: (includeHidden?: boolean) => Promise<void>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -137,8 +160,8 @@ export function sanitizeHeroContent(raw: Partial<HeroContent> | null | undefined
   const rawCombined = `${merged.headlineLine1 || ''} ${merged.headlineLine2 || ''} ${merged.headlineLine3 || ''}`;
   const hasLegacyOrStudentHeadlines =
     /student/i.test(rawCombined) ||
-    /crafted\s*by/i.test(rawCombined) ||
-    /loved\s*by/i.test(rawCombined) ||
+    /crafted\s*by\s*students?/i.test(rawCombined) ||
+    /loved\s*by\s*you/i.test(rawCombined) ||
     /school/i.test(rawCombined) ||
     /campus/i.test(rawCombined);
 
@@ -305,6 +328,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           role: p.role,
           status: p.status || 'approved',
           school: p.school || '',
+          avatarUrl: p.avatar_url || '',
+          bio: p.bio || '',
+          studioLogoUrl: p.studioLogoUrl,
+          craftSpecialty: p.craftSpecialty,
+          hidePhoto: p.hidePhoto,
+          adminPermissions: p.adminPermissions,
           isAuthorizedPreLogin: (p as any).isAuthorizedPreLogin,
         })));
       }
@@ -333,6 +362,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           role: p.role,
           status: p.status || 'approved',
           school: p.school || '',
+          avatarUrl: p.avatar_url || '',
+          bio: p.bio || '',
+          studioLogoUrl: p.studioLogoUrl,
+          craftSpecialty: p.craftSpecialty,
+          hidePhoto: p.hidePhoto,
+          adminPermissions: p.adminPermissions,
           isAuthorizedPreLogin: (p as any).isAuthorizedPreLogin,
         })));
       }
@@ -361,6 +396,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           role: p.role,
           status: p.status || 'approved',
           school: p.school || '',
+          avatarUrl: p.avatar_url || '',
+          bio: p.bio || '',
+          studioLogoUrl: p.studioLogoUrl,
+          craftSpecialty: p.craftSpecialty,
+          hidePhoto: p.hidePhoto,
+          adminPermissions: p.adminPermissions,
           isAuthorizedPreLogin: (p as any).isAuthorizedPreLogin,
         })));
       }
@@ -407,6 +448,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           role: p.role,
           status: p.status || 'approved',
           school: p.school || '',
+          avatarUrl: p.avatar_url || '',
+          bio: p.bio || '',
+          studioLogoUrl: p.studioLogoUrl,
+          craftSpecialty: p.craftSpecialty,
+          hidePhoto: p.hidePhoto,
+          adminPermissions: p.adminPermissions,
           isAuthorizedPreLogin: (p as any).isAuthorizedPreLogin,
         })));
       }
@@ -445,6 +492,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           role: p.role,
           status: p.status || 'approved',
           school: p.school || '',
+          avatarUrl: p.avatar_url || '',
+          bio: p.bio || '',
+          studioLogoUrl: p.studioLogoUrl,
+          craftSpecialty: p.craftSpecialty,
+          hidePhoto: p.hidePhoto,
+          adminPermissions: p.adminPermissions,
           isAuthorizedPreLogin: (p as any).isAuthorizedPreLogin,
         })));
       }
@@ -539,16 +592,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  // Load products from Supabase
+  // Load authoritative products from Supabase / server API
   const [products, setProducts] = useState<Product[]>([]);
-
-  useEffect(() => {
-    fetchSupabaseProducts().then((data) => {
-      if (data) {
-        setProducts(data);
-      }
-    });
-  }, []);
+  const [websiteSettings, setWebsiteSettings] = useState<WebsiteSettings>(DEFAULT_WEBSITE_SETTINGS_CLIENT);
+  const [homepageConfig, setHomepageConfig] = useState<HomepageConfig>(DEFAULT_HOMEPAGE_CONFIG_CLIENT);
+  const [navigationLinks, setNavigationLinks] = useState<NavigationLinkItem[]>(DEFAULT_NAVIGATION_LINKS_CLIENT);
+  const [categories, setCategories] = useState<CategoryItem[]>(DEFAULT_CATEGORIES_CLIENT);
+  const [collections, setCollections] = useState<CollectionItem[]>(DEFAULT_COLLECTIONS_CLIENT);
+  const [cmsPages, setCmsPages] = useState<Record<string, CmsPageRecord>>(DEFAULT_CMS_PAGES_CLIENT);
 
   const [heroContent, setHeroContent] = useState<HeroContent>(() => {
     try {
@@ -585,33 +636,109 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast(`Maker earning share updated to ${clamped}%!`, 'sparkles');
   };
 
-  // On mount, pull live CMS settings from Supabase and listen for Supabase auth events
+  const refreshSiteBundle = async () => {
+    try {
+      const bundle = await fetchSiteBundle();
+      if (!bundle) return;
+      if (bundle.websiteSettings) setWebsiteSettings(bundle.websiteSettings);
+      if (bundle.homepageConfig) {
+        setHomepageConfig(bundle.homepageConfig);
+        if (bundle.homepageConfig.hero) {
+          const sanitizedHero = sanitizeHeroContent(bundle.homepageConfig.hero);
+          setHeroContent(sanitizedHero);
+          try {
+            localStorage.setItem(LOCAL_STORAGE_HERO_KEY, JSON.stringify(sanitizedHero));
+          } catch {}
+        }
+      }
+      if (Array.isArray(bundle.navigationLinks) && bundle.navigationLinks.length > 0) {
+        setNavigationLinks(bundle.navigationLinks);
+      }
+      if (Array.isArray(bundle.categories) && bundle.categories.length > 0) {
+        setCategories(bundle.categories);
+      }
+      if (Array.isArray(bundle.collections) && bundle.collections.length > 0) {
+        setCollections(bundle.collections);
+      }
+      if (bundle.cmsPages && Object.keys(bundle.cmsPages).length > 0) {
+        setCmsPages((prev) => ({ ...prev, ...bundle.cmsPages }));
+      }
+      if (typeof bundle.makerEarningPercent === 'number' && bundle.makerEarningPercent > 0) {
+        setMakerEarningPercent(bundle.makerEarningPercent);
+        try {
+          localStorage.setItem('artisanskart_maker_earning_percent_v1', String(bundle.makerEarningPercent));
+        } catch {}
+      }
+    } catch (err) {
+      console.warn('Site bundle fetch notice:', err);
+    }
+  };
+
+  const refreshCatalogAndMakers = async (includeHidden = false) => {
+    try {
+      const [remoteProducts, stats, remoteProfiles] = await Promise.all([
+        fetchSupabaseProducts(includeHidden),
+        fetchMarketplaceStats().catch(() => null),
+        fetchAllProfiles().catch(() => null),
+      ]);
+      if (Array.isArray(remoteProducts)) {
+        setProducts(remoteProducts);
+        try {
+          localStorage.setItem(LOCAL_STORAGE_PRODUCTS_KEY, JSON.stringify(remoteProducts));
+        } catch {}
+      }
+      if (stats) {
+        setMarketplaceStats(stats);
+      }
+      if (remoteProfiles && remoteProfiles.length > 0) {
+        setUsersList(remoteProfiles.map((p) => ({
+          id: p.id,
+          email: p.email,
+          name: p.full_name || p.email.split('@')[0],
+          role: p.role,
+          status: p.status || 'approved',
+          school: p.school || '',
+          avatarUrl: p.avatar_url || '',
+          bio: p.bio || '',
+          studioLogoUrl: p.studioLogoUrl,
+          craftSpecialty: p.craftSpecialty,
+          hidePhoto: p.hidePhoto,
+          adminPermissions: p.adminPermissions,
+          isAuthorizedPreLogin: (p as any).isAuthorizedPreLogin,
+        })));
+      }
+    } catch (err) {
+      console.warn('Catalog refresh notice:', err);
+    }
+  };
+
+  // On mount, pull live CMS settings, site-bundle & catalog from Supabase and listen for Supabase auth events
   useEffect(() => {
     async function initSupabaseData() {
       try {
+        await refreshSiteBundle();
         const remoteHero = await fetchHeroCmsContent();
         if (remoteHero) {
           const sanitized = sanitizeHeroContent(remoteHero);
           setHeroContent(sanitized);
-          localStorage.setItem(LOCAL_STORAGE_HERO_KEY, JSON.stringify(sanitized));
-          // If remote in Supabase contained student references or old headlines, fix it in Supabase immediately!
+          try {
+            localStorage.setItem(LOCAL_STORAGE_HERO_KEY, JSON.stringify(sanitized));
+          } catch {}
           const rawHeroStr = JSON.stringify(remoteHero);
           if (
             /student/i.test(rawHeroStr) ||
-            /crafted\s*by/i.test(rawHeroStr) ||
-            /loved\s*by/i.test(rawHeroStr)
+            /crafted\s*by\s*students?/i.test(rawHeroStr) ||
+            /loved\s*by\s*you/i.test(rawHeroStr)
           ) {
             saveHeroCmsContent(sanitized).catch(() => {});
           }
-        } else {
-          saveHeroCmsContent(DEFAULT_HERO_CONTENT).catch(() => {});
         }
         const remotePlatform = await fetchPlatformSettings();
         if (remotePlatform?.makerEarningPercent) {
           setMakerEarningPercent(remotePlatform.makerEarningPercent);
           try {
             localStorage.setItem('artisanskart_maker_earning_percent_v1', String(remotePlatform.makerEarningPercent));
-          } catch (e) {}
+          } catch {}
         }
         const remoteProfiles = await fetchAllProfiles();
         if (remoteProfiles && remoteProfiles.length > 0) {
@@ -622,24 +749,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             role: p.role,
             status: p.status || 'approved',
             school: p.school || '',
+            avatarUrl: p.avatar_url || '',
+            bio: p.bio || '',
+            studioLogoUrl: p.studioLogoUrl,
+            craftSpecialty: p.craftSpecialty,
+            hidePhoto: p.hidePhoto,
+            adminPermissions: p.adminPermissions,
             isAuthorizedPreLogin: (p as any).isAuthorizedPreLogin,
           })));
         }
-        const remoteProducts = await fetchSupabaseProducts();
-        if (remoteProducts && remoteProducts.length > 0) {
-          setProducts((prev) => {
-            const remoteMap = new Map(remoteProducts.map((p) => [p.id, p]));
-            const merged = prev.map((p) => remoteMap.get(p.id) || p);
-            remoteProducts.forEach((rp) => {
-              if (!merged.some((m) => m.id === rp.id)) {
-                merged.unshift(rp);
-              }
-            });
-            try {
-              localStorage.setItem(LOCAL_STORAGE_PRODUCTS_KEY, JSON.stringify(merged));
-            } catch (e) {}
-            return merged;
-          });
+        const remoteProducts = await fetchSupabaseProducts(false);
+        if (Array.isArray(remoteProducts)) {
+          // Authoritative full replacement so deleted/edited/reassigned products never linger in stale local cache
+          setProducts(remoteProducts);
+          try {
+            localStorage.setItem(LOCAL_STORAGE_PRODUCTS_KEY, JSON.stringify(remoteProducts));
+          } catch {}
         }
       } catch (err) {
         console.warn('Supabase background fetch notice:', err);
@@ -709,6 +834,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               activeUser.user_metadata?.avatar_url ||
               activeUser.user_metadata?.picture ||
               '',
+            studioLogoUrl: profile?.studioLogoUrl,
+            craftSpecialty: profile?.craftSpecialty,
+            hidePhoto: profile?.hidePhoto,
+            adminPermissions: profile?.adminPermissions || (profile as any)?.admin_permissions,
           };
 
           setCurrentUser(userAccount);
@@ -774,6 +903,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             session.user.user_metadata?.avatar_url ||
             session.user.user_metadata?.picture ||
             '',
+          studioLogoUrl: profile?.studioLogoUrl,
+          craftSpecialty: profile?.craftSpecialty,
+          hidePhoto: profile?.hidePhoto,
+          adminPermissions: profile?.adminPermissions || (profile as any)?.admin_permissions,
         };
 
         setCurrentUser(userAccount);
@@ -984,11 +1117,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const canManageProducts = userRole === 'admin' || userRole === 'master_admin';
 
-  const updateProduct = (updated: Product) => {
+  const updateProduct = async (updated: Product): Promise<boolean> => {
     if (!canManageProducts) {
       showToast('Admin authority required to edit products or photographs.', 'shield-alert');
-      return;
+      return false;
     }
+
+    const previousSnapshot = products;
     // Optimistic state update
     setProducts((prev) =>
       prev.map((p) =>
@@ -996,26 +1131,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       )
     );
 
-    // Background sync to Supabase with service role endpoint
-    const targetMakerId = updated.makerId || currentUser?.id;
-    upsertProductInSupabase(updated, targetMakerId)
-      .then((saved) => {
-        if (saved && saved[0]) {
-          const fresh = saved[0];
-          setProducts((prev) =>
-            prev.map((p) =>
-              p.id === updated.id || (p.uuid && updated.uuid && p.uuid === updated.uuid)
-                ? { ...p, ...fresh }
-                : p
-            )
+    // Explicitly preserve empty string or reassigned makerId; never fallback to currentUser?.id (Admin)
+    const targetMakerId = updated.makerId !== undefined ? updated.makerId : '';
+    try {
+      const saved = await upsertProductInSupabase(updated, targetMakerId);
+      if (saved && saved[0]) {
+        const fresh = saved[0];
+        setProducts((prev) => {
+          const next = prev.map((p) =>
+            p.id === updated.id || (p.uuid && updated.uuid && p.uuid === updated.uuid)
+              ? { ...p, ...fresh }
+              : p
           );
-        }
-      })
-      .catch((err) => {
-        console.warn('Background Supabase product update notice:', err);
-      });
-
-    showToast(`Updated product "${updated.title}"`, 'edit-2');
+          try {
+            localStorage.setItem(LOCAL_STORAGE_PRODUCTS_KEY, JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+        showToast(`Updated product "${fresh.title}" live!`, 'edit-2');
+        refreshCatalogAndMakers(false).catch(() => {});
+        return true;
+      }
+      setProducts(previousSnapshot);
+      showToast('Failed to save product changes to database.', 'shield-alert');
+      return false;
+    } catch (err: any) {
+      console.warn('Supabase product update error:', err);
+      setProducts(previousSnapshot);
+      showToast(err?.message || 'Failed to update product in database.', 'shield-alert');
+      return false;
+    }
   };
 
   const addNewProduct = async (newProd: Product): Promise<boolean> => {
@@ -1023,12 +1168,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('Admin authority required to add new products.', 'shield-alert');
       return false;
     }
-    const targetMakerId = newProd.makerId || currentUser?.id;
+    const targetMakerId = newProd.makerId !== undefined ? newProd.makerId : '';
     const savedProducts = await upsertProductInSupabase(newProd, targetMakerId);
     if (savedProducts && savedProducts.length > 0) {
       const savedProd = savedProducts[0];
-      setProducts((prev) => [savedProd, ...prev.filter((p) => p.id !== newProd.id && p.title !== newProd.title)]);
+      setProducts((prev) => {
+        const next = [savedProd, ...prev.filter((p) => p.id !== savedProd.id && p.id !== newProd.id && p.title !== newProd.title)];
+        try {
+          localStorage.setItem(LOCAL_STORAGE_PRODUCTS_KEY, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
       showToast(`Published "${savedProd.title}" live!`, 'sparkles');
+      refreshCatalogAndMakers(false).catch(() => {});
       return true;
     } else {
       showToast('Failed to save product to database. Please try again.', 'shield-alert');
@@ -1046,8 +1198,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const success = await deleteProductFromSupabase(deleteRef);
     if (success) {
-      setProducts((prev) => prev.filter((p) => p.id !== id && p.uuid !== id));
+      setProducts((prev) => {
+        const next = prev.filter((p) => p.id !== id && p.uuid !== id);
+        try {
+          localStorage.setItem(LOCAL_STORAGE_PRODUCTS_KEY, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
       showToast('Product removed from marketplace', 'trash-2');
+      refreshCatalogAndMakers(false).catch(() => {});
     } else {
       showToast('Failed to delete product from database', 'shield-alert');
     }
@@ -1272,6 +1431,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addNewProduct,
         deleteProduct,
         resetProductsToDefault,
+
+        // Master Admin CMS, Collections, Categories & Global Settings
+        websiteSettings,
+        homepageConfig,
+        navigationLinks,
+        categories,
+        collections,
+        cmsPages,
+        refreshSiteBundle,
+        refreshCatalogAndMakers,
       }}
     >
       {children}

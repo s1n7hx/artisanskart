@@ -22,8 +22,24 @@ import { SEO } from '../components/SEO';
 type DepartmentType = 'buyer_support' | 'partnerships';
 
 export const ContactPage: React.FC = () => {
-  const { showToast } = useApp();
+  const { showToast, cmsPages, websiteSettings } = useApp();
   const [activeDepartment, setActiveDepartment] = useState<DepartmentType>('buyer_support');
+
+  const cms = cmsPages?.['contact'];
+  const content = cms?.content || {};
+  const siteName = websiteSettings?.siteName || 'ArtisansKart';
+  const supportEmail = websiteSettings?.supportEmail || 'hello@artisanskart.in';
+  const partnershipsEmail = websiteSettings?.partnershipsEmail || 'partners@artisanskart.in';
+  const helplinePhone = websiteSettings?.helplinePhone || '';
+  const contactHours = content.contactHours || 'Monday – Saturday (9:00 AM – 6:00 PM IST)';
+  const responseTime = content.responseTime || 'Average reply time under 4 hours (9 AM – 6 PM IST)';
+  const heroBadge = content.heroBadge || 'Artisan Concierge · Pan-India Studio Network';
+  const heroTitle = content.heroTitle || cms?.title || 'Direct Channels & Inquiries';
+  const heroSubtitle =
+    content.heroSubtitle ||
+    cms?.subtitle ||
+    content.supportNote ||
+    'Connect directly with our dedicated buyer support team or initiate an artisan atelier partnership. Inquiries are handled by human studio coordinators.';
 
   // Buyer Form State
   const [buyerName, setBuyerName] = useState('');
@@ -183,8 +199,11 @@ export const ContactPage: React.FC = () => {
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 md:py-16 space-y-12">
       <SEO
-        title="Contact Us & Artisan Guild Partnerships | ArtisansKart"
-        description="Contact ArtisansKart for customer support, order tracking, and artisan studio partnerships. Dedicated assistance for buyers and independent makers across India."
+        title={cms?.seoTitle || `Contact Us & Artisan Guild Partnerships | ${siteName}`}
+        description={
+          cms?.seoDescription ||
+          `Contact ${siteName} for customer support, order tracking, and artisan studio partnerships. Dedicated assistance for buyers and independent makers across India.`
+        }
         canonicalPath="/contact"
         breadcrumbs={[
           { name: 'Home', path: '/' },
@@ -194,15 +213,13 @@ export const ContactPage: React.FC = () => {
       {/* Editorial Header */}
       <div className="max-w-3xl mx-auto text-center space-y-3">
         <div className="flex items-center justify-center gap-2 text-xs font-semibold text-slate-500 uppercase tracking-widest">
-          <span>Artisan Concierge</span>
-          <span aria-hidden="true">·</span>
-          <span>Pan-India Studio Network</span>
+          <span>{heroBadge}</span>
         </div>
         <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-[#1E293B] tracking-tight">
-          Direct Channels &amp; Inquiries
+          {heroTitle}
         </h1>
         <p className="text-slate-600 text-sm md:text-base leading-relaxed">
-          Connect directly with our dedicated buyer support team or initiate an artisan atelier partnership. Inquiries are handled by human studio coordinators.
+          {heroSubtitle}
         </p>
       </div>
 
@@ -241,16 +258,24 @@ export const ContactPage: React.FC = () => {
               <div className="flex items-center gap-2 text-slate-700 font-semibold">
                 <Mail className="w-4 h-4 text-[#C85A32] shrink-0" />
                 <a
-                  href="mailto:hello@artisanskart.in"
+                  href={`mailto:${supportEmail}`}
                   onClick={(e) => e.stopPropagation()}
                   className="hover:underline text-[#1E293B] font-bold text-sm"
                 >
-                  hello@artisanskart.in
+                  {supportEmail}
                 </a>
               </div>
+              {helplinePhone && (
+                <div className="flex items-center gap-2 text-slate-600 font-semibold">
+                  <PhoneCall className="w-4 h-4 text-[#C85A32] shrink-0" />
+                  <a href={`tel:${helplinePhone}`} onClick={(e) => e.stopPropagation()} className="hover:underline">
+                    {helplinePhone}
+                  </a>
+                </div>
+              )}
               <div className="flex items-center gap-2 text-slate-600">
                 <Clock className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Average reply time under 4 hours (9 AM – 6 PM IST)</span>
+                <span>{responseTime}</span>
               </div>
             </div>
           </div>
@@ -297,11 +322,11 @@ export const ContactPage: React.FC = () => {
               <div className="flex items-center gap-2 text-slate-700 font-semibold">
                 <Mail className="w-4 h-4 text-[#5c6a58] shrink-0" />
                 <a
-                  href="mailto:partners@artisanskart.in"
+                  href={`mailto:${partnershipsEmail}`}
                   onClick={(e) => e.stopPropagation()}
                   className="hover:underline text-[#1E293B] font-bold text-sm"
                 >
-                  partners@artisanskart.in
+                  {partnershipsEmail}
                 </a>
               </div>
               <div className="flex items-center gap-2 text-slate-600">
@@ -346,7 +371,7 @@ export const ContactPage: React.FC = () => {
           </div>
 
           <div className="pt-4 text-xs text-slate-400">
-            Operating Hours: Monday – Saturday (9:00 AM – 6:00 PM IST)
+            Operating Hours: {contactHours}
           </div>
         </div>
       </div>
@@ -363,8 +388,8 @@ export const ContactPage: React.FC = () => {
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-1">
               {activeDepartment === 'buyer_support'
-                ? 'Submissions route directly to hello@artisanskart.in and are logged for swift dispatch.'
-                : 'Submissions route directly to partners@artisanskart.in for artisan guild evaluation.'}
+                ? `Submissions route directly to ${supportEmail} and are logged for swift dispatch.`
+                : `Submissions route directly to ${partnershipsEmail} for artisan guild evaluation.`}
             </p>
           </div>
 
@@ -577,7 +602,7 @@ export const ContactPage: React.FC = () => {
 
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-slate-200">
               <span className="text-xs text-slate-500">
-                Routed to <strong className="text-slate-800">hello@artisanskart.in</strong> · Average reply within 4 hours
+                Routed to <strong className="text-slate-800">{supportEmail}</strong> · {responseTime}
               </span>
               <button
                 type="submit"
@@ -710,7 +735,7 @@ export const ContactPage: React.FC = () => {
 
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-slate-200">
               <span className="text-xs text-slate-500">
-                Routed to <strong className="text-slate-800">partners@artisanskart.in</strong> · Reviewed by Guild Relations
+                Routed to <strong className="text-slate-800">{partnershipsEmail}</strong> · Reviewed by Guild Relations
               </span>
               <button
                 type="submit"

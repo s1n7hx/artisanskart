@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ShoppingBag, X, CreditCard, Truck, Sparkles, ArrowRight, Trash2 } from 'lucide-react';
 import { Product, CartItem, getProductSlug } from '../types';
+import { useApp } from '../context/AppContext';
 
 interface CartDrawerProps {
   isOpen: boolean;
@@ -13,8 +14,6 @@ interface CartDrawerProps {
   onProceedCheckout: () => void;
 }
 
-const FREE_SHIPPING_THRESHOLD = 499;
-
 export const CartDrawer: React.FC<CartDrawerProps> = ({
   isOpen,
   onClose,
@@ -25,7 +24,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   onProceedCheckout,
 }) => {
   const navigate = useNavigate();
-  const formatINR = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
+  const { websiteSettings } = useApp();
+  const currencySymbol = websiteSettings?.currencySymbol || '₹';
+  const freeShippingThreshold = Number(websiteSettings?.freeShippingThreshold ?? 499);
+  const standardShippingFee = Number(websiteSettings?.shippingFee ?? 49);
+
+  const formatMoney = (n: number) => `${currencySymbol}${Math.round(n).toLocaleString('en-IN')}`;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -42,9 +46,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   }, 0);
 
   const itemCount = cart.reduce((sum, item) => sum + item.qty, 0);
-  const amountRemainingForFreeShipping = Math.max(0, FREE_SHIPPING_THRESHOLD - total);
-  const freeShippingProgress = Math.min(100, Math.round((total / FREE_SHIPPING_THRESHOLD) * 100));
-  const qualifiesForFreeShipping = total >= FREE_SHIPPING_THRESHOLD;
+  const amountRemainingForFreeShipping = Math.max(0, freeShippingThreshold - total);
+  const freeShippingProgress =
+    freeShippingThreshold > 0 ? Math.min(100, Math.round((total / freeShippingThreshold) * 100)) : 100;
+  const qualifiesForFreeShipping = total >= freeShippingThreshold;
+  const effectiveShipping = cart.length === 0 ? 0 : qualifiesForFreeShipping ? 0 : standardShippingFee;
 
   return (
     <>
@@ -100,7 +106,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   <span className="text-emerald-700">Free Pan-India Shipping Unlocked!</span>
                 ) : (
                   <span>
-                    Add <strong className="text-[#C85A32] tabular-nums">{formatINR(amountRemainingForFreeShipping)}</strong> more for Free Shipping
+                    Add <strong className="text-[#C85A32] tabular-nums">{formatMoney(amountRemainingForFreeShipping)}</strong> more for Free Shipping
                   </span>
                 )}
               </span>
@@ -177,7 +183,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         {p.title}
                       </button>
                       <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                        by {p.maker} · <span className="tabular-nums font-semibold text-slate-700">{formatINR(p.price)}</span>
+                        by {p.maker} · <span className="tabular-nums font-semibold text-slate-700">{formatMoney(p.price)}</span>
                       </p>
                     </div>
 
@@ -206,7 +212,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
                       <div className="flex items-center gap-3">
                         <span className="text-sm font-black text-[#1E293B] tabular-nums">
-                          {formatINR(p.price * item.qty)}
+                          {formatMoney(p.price * item.qty)}
                         </span>
                         <button
                           type="button"
@@ -231,13 +237,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             <div className="flex justify-between">
               <span>Craft Subtotal</span>
               <span id="cartSubtotal" className="font-semibold text-slate-700 tabular-nums">
-                {formatINR(total)}
+                {formatMoney(total)}
               </span>
             </div>
             <div className="flex justify-between">
               <span>Courier Shipping</span>
               <span className={`font-semibold tabular-nums ${qualifiesForFreeShipping ? 'text-emerald-600' : 'text-slate-700'}`}>
-                {cart.length === 0 ? '—' : qualifiesForFreeShipping ? 'FREE' : '₹49'}
+                {cart.length === 0 ? '—' : qualifiesForFreeShipping ? 'FREE' : formatMoney(standardShippingFee)}
               </span>
             </div>
           </div>
@@ -245,7 +251,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           <div className="flex justify-between items-baseline pt-2 border-t border-[#f0eae1]">
             <span className="font-bold text-base text-[#1E293B]">Estimated Total</span>
             <span id="cartTotal" className="text-xl font-black text-[#1E293B] tabular-nums">
-              {formatINR(cart.length === 0 ? 0 : total + (qualifiesForFreeShipping ? 0 : 49))}
+              {formatMoney(cart.length === 0 ? 0 : total + effectiveShipping)}
             </span>
           </div>
 

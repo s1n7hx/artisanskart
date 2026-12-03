@@ -1,22 +1,19 @@
 import React, { useState, useRef } from 'react';
 import {
-  Upload,
   Link as LinkIcon,
   X,
   Star,
-  ArrowLeft,
-  ArrowRight,
   Loader2,
   AlertCircle,
   Plus,
   CheckCircle2,
-  Image as ImageIcon,
   Trash2,
-  Sliders,
   Crop,
+  FolderOpen,
 } from 'lucide-react';
 import { processAndUploadImage } from '../services/supabase';
 import { ImageCropperModal } from './ImageCropperModal';
+import { MediaPickerModal } from './admin/MediaPickerModal';
 
 interface MultiImageUploaderProps {
   images: string[];
@@ -27,6 +24,8 @@ interface MultiImageUploaderProps {
   label?: string;
   helperText?: string;
   className?: string;
+  folder?: string;
+  showMediaLibrary?: boolean;
 }
 
 export const MultiImageUploader: React.FC<MultiImageUploaderProps> = ({
@@ -38,6 +37,8 @@ export const MultiImageUploader: React.FC<MultiImageUploaderProps> = ({
   label = 'Product Photographs',
   helperText = 'Upload 1 or more photos. First or starred photo is the primary storefront photo. Use the buttons below each thumbnail to Crop, Set as Primary, or Remove.',
   className = '',
+  folder = 'products',
+  showMediaLibrary = true,
 }) => {
   const [urlInput, setUrlInput] = useState('');
   const [isUploading, setIsUploading] = useState(false);
@@ -46,10 +47,11 @@ export const MultiImageUploader: React.FC<MultiImageUploaderProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Cropper modal state for gallery images
+  // Cropper & Media Picker modal state
   const [rawImageForCrop, setRawImageForCrop] = useState<string | null>(null);
   const [isCropperOpen, setIsCropperOpen] = useState(false);
   const [editingImageIndex, setEditingImageIndex] = useState<number | null>(null);
+  const [isMediaPickerOpen, setIsMediaPickerOpen] = useState(false);
 
   // Normalize list: ensure primary is in the list
   const currentImages = Array.from(new Set([primaryImage, ...images].filter(Boolean)));
@@ -79,13 +81,12 @@ export const MultiImageUploader: React.FC<MultiImageUploaderProps> = ({
       return;
     }
 
-    // Open cropper for the first file, queue the rest
     const reader = new FileReader();
     reader.onload = (e) => {
       const result = e.target?.result as string;
       if (result) {
         setRawImageForCrop(result);
-        setEditingImageIndex(null); // new upload
+        setEditingImageIndex(null);
         setIsCropperOpen(true);
       }
     };
@@ -105,17 +106,15 @@ export const MultiImageUploader: React.FC<MultiImageUploaderProps> = ({
       const blob = await res.blob();
       const croppedFile = new File([blob], `gallery_${Date.now()}.jpg`, { type: 'image/jpeg' });
 
-      const permanentUrl = await processAndUploadImage(croppedFile);
+      const permanentUrl = await processAndUploadImage(croppedFile, 'cms-assets', folder);
 
       if (editingImageIndex !== null && editingImageIndex >= 0) {
-        // Replacing / updating existing image at index
         const list = [...currentImages];
         const oldUrl = list[editingImageIndex];
         list[editingImageIndex] = permanentUrl;
         const newPrimary = effectivePrimary === oldUrl ? permanentUrl : effectivePrimary;
         onChange(list, newPrimary);
       } else {
-        // Adding new cropped image
         const updated = [...currentImages, permanentUrl];
         const newPrimary = effectivePrimary || updated[0] || '';
         onChange(updated, newPrimary);
@@ -180,27 +179,15 @@ export const MultiImageUploader: React.FC<MultiImageUploaderProps> = ({
     onChange([primary], primary);
   };
 
-  const handleMove = (index: number, direction: 'left' | 'right') => {
-    const newIndex = direction === 'left' ? index - 1 : index + 1;
-    if (newIndex < 0 || newIndex >= currentImages.length) return;
-
-    const list = [...currentImages];
-    const temp = list[index];
-    list[index] = list[newIndex];
-    list[newIndex] = temp;
-
-    onChange(list, list[0]);
-  };
-
   return (
     <div className={`space-y-4 ${className}`}>
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <div>
           <label className="block text-xs font-bold text-slate-700">{label}</label>
           {helperText && <p className="text-[11px] text-slate-500 mt-0.5">{helperText}</p>}
         </div>
-        <span className="text-xs font-extrabold text-[#C85A32] bg-[#C85A32]/10 px-3 py-1 rounded-full">
+        <span className="text-xs font-extrabold text-[#C85A32] bg-[#C85A32]/10 px-3 py-1 rounded-full shrink-0">
           {currentImages.length} / {maxImages} Photos
         </span>
       </div>
@@ -277,9 +264,9 @@ export const MultiImageUploader: React.FC<MultiImageUploaderProps> = ({
         </div>
       </div>
 
-      {/* Add by Image URL Alternative */}
-      <div className="flex gap-2">
-        <div className="relative flex-1">
+      {/* Add by Image URL or Media Library */}
+      <div className="flex flex-wrap gap-2">
+        <div className="relative flex-1 min-w-[200px]">
           <LinkIcon className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="url"
@@ -304,6 +291,18 @@ export const MultiImageUploader: React.FC<MultiImageUploaderProps> = ({
           <Plus className="w-3.5 h-3.5" />
           <span>Add URL</span>
         </button>
+
+        {showMediaLibrary && (
+          <button
+            type="button"
+            disabled={currentImages.length >= maxImages}
+            onClick={() => setIsMediaPickerOpen(true)}
+            className="px-4 py-2.5 rounded-xl bg-white border border-[#e7e0d8] hover:border-[#C85A32] text-slate-700 hover:text-[#C85A32] font-bold text-xs transition cursor-pointer flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            <span>Media Library</span>
+          </button>
+        )}
       </div>
 
       {/* Minimum Photos Requirement Status */}
@@ -328,7 +327,7 @@ export const MultiImageUploader: React.FC<MultiImageUploaderProps> = ({
         </div>
       )}
 
-      {/* Image Gallery Previews Grid with Clearly Visible Controls BELOW Each Thumbnail */}
+      {/* Image Gallery Previews Grid */}
       {currentImages.length > 0 && (
         <div className="space-y-3 pt-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -359,7 +358,6 @@ export const MultiImageUploader: React.FC<MultiImageUploaderProps> = ({
                     isPrimary ? 'border-[#C85A32] ring-2 ring-[#C85A32]/20' : 'border-slate-200'
                   }`}
                 >
-                  {/* Photo Thumbnail Preview */}
                   <div
                     onClick={(e) => {
                       e.preventDefault();
@@ -388,7 +386,6 @@ export const MultiImageUploader: React.FC<MultiImageUploaderProps> = ({
                     </div>
                   </div>
 
-                  {/* 3 Clearly Visible Controls Directly BELOW Thumbnail */}
                   <div className="p-3 bg-white border-t border-slate-200 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-bold text-slate-500">Photo #{index + 1}</span>
@@ -452,6 +449,26 @@ export const MultiImageUploader: React.FC<MultiImageUploaderProps> = ({
             setEditingImageIndex(null);
           }}
           onCropComplete={handleCropComplete}
+        />
+      )}
+
+      {/* Media Library Picker Modal */}
+      {showMediaLibrary && (
+        <MediaPickerModal
+          isOpen={isMediaPickerOpen}
+          onClose={() => setIsMediaPickerOpen(false)}
+          defaultFolder={folder}
+          multiSelect
+          onSelect={(url) => {
+            if (!currentImages.includes(url)) {
+              const updated = [...currentImages, url].slice(0, maxImages);
+              onChange(updated, effectivePrimary || updated[0] || '');
+            }
+          }}
+          onSelectMultiple={(urls) => {
+            const combined = Array.from(new Set([...currentImages, ...urls])).slice(0, maxImages);
+            onChange(combined, effectivePrimary || combined[0] || '');
+          }}
         />
       )}
     </div>

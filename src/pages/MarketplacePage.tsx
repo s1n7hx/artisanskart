@@ -13,7 +13,6 @@ import {
   Check,
   RotateCcw,
 } from 'lucide-react';
-import { CATEGORIES } from '../data';
 import { useApp } from '../context/AppContext';
 import { getProductSlug, slugify } from '../types';
 import { SEO } from '../components/SEO';
@@ -44,6 +43,8 @@ export const MarketplacePage: React.FC = () => {
     toggleWishlist,
     isWishlisted,
     showToast,
+    categories: cmsCategories,
+    websiteSettings,
   } = useApp();
 
   const [sortBy, setSortBy] = useState<SortOption>('featured');
@@ -62,9 +63,13 @@ export const MarketplacePage: React.FC = () => {
   }, [searchParams, setActiveCategory]);
 
   const allCategories = useMemo(() => {
+    const activeCmsNames = (cmsCategories || [])
+      .filter((c) => c.isActive !== false)
+      .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
+      .map((c) => c.name);
     const dynamicTypes = products.map((p) => p.category).filter(Boolean);
-    return Array.from(new Set([...CATEGORIES, ...dynamicTypes]));
-  }, [products]);
+    return Array.from(new Set(['All', ...activeCmsNames, ...dynamicTypes]));
+  }, [products, cmsCategories]);
 
   const term = searchTerm.trim().toLowerCase();
 
@@ -125,7 +130,9 @@ export const MarketplacePage: React.FC = () => {
     return base;
   }, [products, savedOnly, wishlist, activeCategory, term, priceRange, sortBy]);
 
-  const formatINR = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
+  const currencySymbol = websiteSettings?.currencySymbol || '₹';
+  const freeShippingThreshold = Number(websiteSettings?.freeShippingThreshold ?? 499);
+  const formatINR = (n: number) => `${currencySymbol}${Math.round(n).toLocaleString('en-IN')}`;
 
   const handleToggleSavedOnly = () => {
     const next = !savedOnly;
@@ -161,7 +168,7 @@ export const MarketplacePage: React.FC = () => {
     <div className="max-w-7xl mx-auto px-4 md:px-8 py-8 md:py-10 space-y-7">
       <SEO
         title="Buy Handmade Crafts & Unique Gifts Online in India | ArtisansKart"
-        description="Explore authentic handmade crafts, home decor, clay art, crochet items, and handmade accessories created by independent Indian artisans. Free shipping above ₹499."
+        description={`Explore authentic handmade crafts, home decor, clay art, crochet items, and handmade accessories created by independent Indian artisans. Free shipping above ${formatINR(freeShippingThreshold)}.`}
         canonicalPath="/marketplace"
         breadcrumbs={[
           { name: 'Home', path: '/' },
