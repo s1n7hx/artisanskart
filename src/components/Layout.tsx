@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { motion } from 'motion/react';
 import { Hammer } from 'lucide-react';
 import { Navbar } from './Navbar';
 import { Footer } from './Footer';
@@ -8,6 +9,7 @@ import { Modals } from './Modals';
 import { Toast } from './Toast';
 import { ScrollToTop } from './ScrollToTop';
 import { AuthModal } from './AuthModal';
+import { ScrollProgressBar, BackToTopButton, CRAFT_EASE } from './MotionPrimitives';
 import { useApp } from '../context/AppContext';
 import { submitMakerApplication } from '../services/supabase';
 
@@ -163,6 +165,7 @@ export const Layout: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#FAF9F6] text-[#1E293B] flex flex-col font-sans max-w-full overflow-x-clip">
+      <ScrollProgressBar />
       <ScrollToTop />
 
       {/* Persistent Header with Route Navigation */}
@@ -170,13 +173,21 @@ export const Layout: React.FC = () => {
 
       {/* Main Page Route Outlet */}
       <main className="flex-1">
-        <div key={location.pathname} className="page-enter">
+        <motion.div
+          key={location.pathname}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24, ease: CRAFT_EASE }}
+        >
           <Outlet />
-        </div>
+        </motion.div>
       </main>
 
       {/* Persistent Footer */}
       <Footer />
+
+      {/* Floating Scroll Back to Top */}
+      <BackToTopButton />
 
       {/* Persistent Cart Drawer */}
       <CartDrawer

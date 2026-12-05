@@ -1,4 +1,5 @@
 import React from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { CheckCircle2, ShoppingCart, Hammer, Package, Wallet, AlertCircle, PartyPopper } from 'lucide-react';
 import { ToastItem } from '../types';
 
@@ -28,15 +29,22 @@ export const Toast: React.FC<ToastProps> = ({ toasts }) => {
 
   return (
     <div id="toastContainer" className="fixed bottom-24 md:bottom-6 right-4 md:right-6 z-[70] flex flex-col gap-2 items-end pointer-events-none">
-      {toasts.map((t) => (
-        <div
-          key={t.id}
-          className="toast glass-panel bg-white/95 shadow-xl rounded-xl px-5 py-3.5 flex items-center gap-3 max-w-xs pointer-events-auto border border-[#e7e0d8]"
-        >
-          {getIcon(t.icon)}
-          <p className="text-sm font-medium text-[#1E293B]">{t.message}</p>
-        </div>
-      ))}
+      <AnimatePresence mode="popLayout">
+        {toasts.map((t) => (
+          <motion.div
+            key={t.id}
+            layout
+            initial={{ opacity: 0, x: 40, scale: 0.94 }}
+            animate={{ opacity: 1, x: 0, scale: 1 }}
+            exit={{ opacity: 0, x: 28, scale: 0.94 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+            className="glass-panel bg-white/95 shadow-xl rounded-xl px-5 py-3.5 flex items-center gap-3 max-w-xs pointer-events-auto border border-[#e7e0d8]"
+          >
+            {getIcon(t.icon)}
+            <p className="text-sm font-medium text-[#1E293B]">{t.message}</p>
+          </motion.div>
+        ))}
+      </AnimatePresence>
     </div>
   );
 };

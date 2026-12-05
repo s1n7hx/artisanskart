@@ -5,12 +5,11 @@ import {
   Trash2,
   ArrowUp,
   ArrowDown,
-  Save,
   Eye,
   EyeOff,
   Home,
-  X,
   AlertTriangle,
+  Layers,
 } from 'lucide-react';
 import type { CategoryItem, CollectionItem, Product } from '../../types';
 import { slugify } from '../../types';
@@ -20,6 +19,7 @@ import {
   saveCollectionAction,
 } from '../../services/adminApi';
 import { ImageUploader } from '../ImageUploader';
+import { CollectionEditorModal } from './CollectionEditorModal';
 
 interface CategoriesCollectionsSectionProps {
   categories: CategoryItem[];
@@ -61,28 +61,27 @@ export const CategoriesCollectionsSection: React.FC<CategoriesCollectionsSection
     loadCollections();
   }, [ctxCollections.length]);
 
-  const handleSaveCollection = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingCol?.title?.trim()) {
+  const handleSaveCollection = async (collectionPayload: Partial<CollectionItem>) => {
+    if (!collectionPayload?.title?.trim()) {
       showToast('Collection title is required.', 'alert-circle');
       return;
     }
     setSaving(true);
     try {
-      const isCreate = !editingCol.id;
+      const isCreate = !collectionPayload.id;
       const list = await saveCollectionAction({
         action: isCreate ? 'create' : 'update',
-        id: editingCol.id,
+        id: collectionPayload.id,
         collection: {
-          ...editingCol,
-          title: editingCol.title.trim(),
-          slug: editingCol.slug?.trim() || slugify(editingCol.title),
+          ...collectionPayload,
+          title: collectionPayload.title.trim(),
+          slug: collectionPayload.slug?.trim() || slugify(collectionPayload.title),
         },
       });
       setAllCollections(list);
       setEditingCol(null);
       await onRefreshSiteBundle();
-      showToast(isCreate ? 'Collection created!' : 'Collection updated!', 'sparkles');
+      showToast(isCreate ? 'Collection created!' : 'Collection updated & synced live!', 'sparkles');
     } catch (err: any) {
       showToast(err.message || 'Could not save collection.', 'alert-circle');
     } finally {
@@ -193,6 +192,10 @@ export const CategoriesCollectionsSection: React.FC<CategoriesCollectionsSection
                   img1: '',
                   img2: '',
                   img3: '',
+                  galleryImages: [],
+                  imagePosition: 'center',
+                  aspectRatio: '4/3',
+                  imageLayout: 'editorial',
                   productIds: [],
                   seoTitle: '',
                   seoDescription: '',
@@ -206,231 +209,46 @@ export const CategoriesCollectionsSection: React.FC<CategoriesCollectionsSection
           </div>
 
           {editingCol && (
-            <form
-              onSubmit={handleSaveCollection}
-              className="p-6 rounded-3xl bg-[#FAF9F6] border-2 border-[#C85A32]/30 space-y-5"
-            >
-              <div className="flex items-center justify-between border-b border-[#e7e0d8] pb-3">
-                <h3 className="text-base font-black text-[#1E293B]">
-                  {editingCol.id ? `Edit Collection: ${editingCol.title}` : 'New Curated Collection'}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setEditingCol(null)}
-                  className="text-xs font-bold text-slate-500 hover:text-slate-900 cursor-pointer flex items-center gap-1"
-                >
-                  <X className="w-4 h-4" /> Cancel
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Collection Title *</label>
-                  <input
-                    type="text"
-                    required
-                    value={editingCol.title || ''}
-                    onChange={(e) => setEditingCol({ ...editingCol, title: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Slug</label>
-                  <input
-                    type="text"
-                    value={editingCol.slug || ''}
-                    onChange={(e) => setEditingCol({ ...editingCol, slug: e.target.value })}
-                    placeholder="auto-generated"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Badge #</label>
-                  <input
-                    type="text"
-                    value={editingCol.n || ''}
-                    onChange={(e) => setEditingCol({ ...editingCol, n: e.target.value })}
-                    placeholder="01"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Short Label (Sub-tag)</label>
-                  <input
-                    type="text"
-                    value={editingCol.cat || ''}
-                    onChange={(e) => setEditingCol({ ...editingCol, cat: e.target.value })}
-                    placeholder="e.g. Pottery & Sculpture"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Linked Marketplace Category</label>
-                  <select
-                    value={editingCol.category || ''}
-                    onChange={(e) => setEditingCol({ ...editingCol, category: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
-                  >
-                    <option value="">-- Optional Category Filter --</option>
-                    {ctxCategories.map((c) => (
-                      <option key={c.id} value={c.name}>{c.name}</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Description *</label>
-                <textarea
-                  rows={2}
-                  required
-                  value={editingCol.desc || ''}
-                  onChange={(e) => setEditingCol({ ...editingCol, desc: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <ImageUploader
-                  folder="collections"
-                  label="Cover / Featured Image"
-                  value={editingCol.featuredImage || editingCol.coverImage || ''}
-                  onChange={(url) => setEditingCol({ ...editingCol, featuredImage: url, coverImage: url })}
-                  previewHeight="h-32"
-                />
-                <ImageUploader
-                  folder="collections"
-                  label="Collage Photo 1"
-                  value={editingCol.img1 || ''}
-                  onChange={(url) => setEditingCol({ ...editingCol, img1: url })}
-                  previewHeight="h-32"
-                />
-                <ImageUploader
-                  folder="collections"
-                  label="Collage Photo 2"
-                  value={editingCol.img2 || ''}
-                  onChange={(url) => setEditingCol({ ...editingCol, img2: url })}
-                  previewHeight="h-32"
-                />
-                <ImageUploader
-                  folder="collections"
-                  label="Collage Photo 3"
-                  value={editingCol.img3 || ''}
-                  onChange={(url) => setEditingCol({ ...editingCol, img3: url })}
-                  previewHeight="h-32"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-4">
-                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 bg-white px-4 py-2.5 rounded-xl border border-slate-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={editingCol.published !== false}
-                    onChange={(e) => setEditingCol({ ...editingCol, published: e.target.checked })}
-                    className="accent-[#C85A32]"
-                  />
-                  <span>Published on Storefront</span>
-                </label>
-                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 bg-white px-4 py-2.5 rounded-xl border border-slate-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(editingCol.isFeaturedHome)}
-                    onChange={(e) => setEditingCol({ ...editingCol, isFeaturedHome: e.target.checked })}
-                    className="accent-[#C85A32]"
-                  />
-                  <span>Featured on Homepage</span>
-                </label>
-              </div>
-
-              {/* Manual Product Selection */}
-              <div className="space-y-2">
-                <label className="block text-xs font-bold text-slate-700">
-                  Manually Assign Products ({(editingCol.productIds || []).length} selected)
-                </label>
-                <div className="max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 p-3 bg-white rounded-2xl border border-slate-200">
-                  {products.map((p) => {
-                    const checked = (editingCol.productIds || []).includes(p.id);
-                    return (
-                      <label
-                        key={p.id}
-                        className={`flex items-center gap-2 p-2 rounded-xl border text-[11px] cursor-pointer ${
-                          checked ? 'border-[#C85A32] bg-[#C85A32]/5 font-bold' : 'border-slate-100'
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => {
-                            const prev = editingCol.productIds || [];
-                            setEditingCol({
-                              ...editingCol,
-                              productIds: e.target.checked
-                                ? [...prev, p.id]
-                                : prev.filter((id) => id !== p.id),
-                            });
-                          }}
-                          className="accent-[#C85A32]"
-                        />
-                        <span className="truncate">{p.title}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <input
-                  type="text"
-                  value={editingCol.seoTitle || ''}
-                  onChange={(e) => setEditingCol({ ...editingCol, seoTitle: e.target.value })}
-                  placeholder="Optional SEO Title"
-                  className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs"
-                />
-                <input
-                  type="text"
-                  value={editingCol.seoDescription || ''}
-                  onChange={(e) => setEditingCol({ ...editingCol, seoDescription: e.target.value })}
-                  placeholder="Optional SEO Description"
-                  className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingCol(null)}
-                  className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="px-6 py-2.5 rounded-xl bg-[#C85A32] hover:bg-[#b04a25] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  <Save className="w-4 h-4" />
-                  <span>{saving ? 'Saving...' : 'Save Collection'}</span>
-                </button>
-              </div>
-            </form>
+            <CollectionEditorModal
+              key={editingCol.id || 'new-collection'}
+              isOpen={Boolean(editingCol)}
+              initialCollection={editingCol}
+              categories={ctxCategories}
+              products={products}
+              saving={saving}
+              onClose={() => setEditingCol(null)}
+              onSave={handleSaveCollection}
+            />
           )}
 
           {/* Collections Grid */}
           <div className="space-y-3">
-            {allCollections.map((col, idx) => (
+            {allCollections.map((col, idx) => {
+              const thumbUrl =
+                col.coverImage ||
+                col.featuredImage ||
+                (Array.isArray(col.galleryImages) ? col.galleryImages[0] : '') ||
+                col.img1 ||
+                '';
+              return (
               <div
                 key={col.id || col.slug || idx}
                 className="p-4 rounded-2xl bg-[#FAF9F6] border border-[#e7e0d8] flex flex-col sm:flex-row sm:items-center justify-between gap-4"
               >
                 <div className="flex items-center gap-4 min-w-0">
-                  <img
-                    src={col.featuredImage || col.coverImage || col.img1 || 'https://images.pexels.com/photos/35473885/pexels-photo-35473885.jpeg?auto=compress&cs=tinysrgb&w=300'}
-                    alt={col.title}
-                    className="w-16 h-16 rounded-2xl object-cover border border-slate-200 shrink-0"
-                  />
+                  {thumbUrl ? (
+                    <img
+                      src={thumbUrl}
+                      alt={col.title}
+                      referrerPolicy="no-referrer"
+                      className="w-16 h-16 rounded-2xl object-cover border border-slate-200 shrink-0"
+                      style={{ objectPosition: col.imagePosition || 'center' }}
+                    />
+                  ) : (
+                    <div className="w-16 h-16 rounded-2xl bg-white border border-[#e7e0d8] flex items-center justify-center text-[#C85A32] shrink-0">
+                      <Layers className="w-6 h-6" />
+                    </div>
+                  )}
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[11px] font-black text-[#C85A32]">#{col.n || `0${idx + 1}`}</span>
@@ -452,7 +270,7 @@ export const CategoriesCollectionsSection: React.FC<CategoriesCollectionsSection
                     </div>
                     <p className="text-xs text-slate-500 line-clamp-1">{col.desc}</p>
                     <p className="text-[11px] text-slate-400">
-                      Category: {col.category || 'Manual'} · {(col.productIds || []).length} manual picks
+                      Category: {col.category || 'Manual'} · {(col.productIds || []).length} manual picks · Layout: {col.imageLayout || 'editorial'} ({col.aspectRatio || '4/3'}, {col.imagePosition || 'center'})
                     </p>
                   </div>
                 </div>
@@ -511,7 +329,8 @@ export const CategoriesCollectionsSection: React.FC<CategoriesCollectionsSection
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

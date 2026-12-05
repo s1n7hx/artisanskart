@@ -1,13 +1,16 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, HelpCircle } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { ArrowRight, HelpCircle, ChevronDown } from 'lucide-react';
 import { HOW_IT_WORKS } from '../data';
 import { useApp } from '../context/AppContext';
 import { SEO } from '../components/SEO';
+import { ScrollReveal, CRAFT_EASE } from '../components/MotionPrimitives';
 
 export const HowItWorksPage: React.FC = () => {
   const navigate = useNavigate();
   const { currentUser, cmsPages, websiteSettings, makerEarningPercent } = useApp();
+  const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const cms = cmsPages?.['how-it-works'];
   const content = cms?.content || {};
   const currency = websiteSettings?.currencySymbol || '₹';
@@ -87,54 +90,90 @@ export const HowItWorksPage: React.FC = () => {
         <div className="bg-white rounded-[2.5rem] border border-[#e7e0d8] px-6 md:px-14 py-10 md:py-16 shadow-xs">
           <div className="divide-y divide-black/10">
             {steps.map((item, idx) => (
-              <div key={`${item.n}-${idx}`} className="flex flex-col sm:flex-row items-start gap-6 py-8 first:pt-0 last:pb-0">
-                <span
-                  className="font-black text-[#C85A32] shrink-0 select-none tabular-nums"
-                  style={{ fontSize: 'clamp(2.5rem, 8vw, 84px)', lineHeight: 0.9 }}
-                >
-                  {item.n || `0${idx + 1}`}
-                </span>
-                <div>
-                  <h2 className="font-bold uppercase text-lg md:text-2xl mb-2 text-[#1E293B]">
-                    {item.t}
-                  </h2>
-                  <p className="text-slate-600 leading-relaxed max-w-xl text-sm md:text-base whitespace-pre-line">
-                    {item.d}
-                  </p>
+              <ScrollReveal key={`${item.n}-${idx}`} delay={idx * 0.05} className="py-8 first:pt-0 last:pb-0">
+                <div className="flex flex-col sm:flex-row items-start gap-6">
+                  <span
+                    className="font-black text-[#C85A32] shrink-0 select-none tabular-nums"
+                    style={{ fontSize: 'clamp(2.5rem, 8vw, 84px)', lineHeight: 0.9 }}
+                  >
+                    {item.n || `0${idx + 1}`}
+                  </span>
+                  <div>
+                    <h2 className="font-bold uppercase text-lg md:text-2xl mb-2 text-[#1E293B]">
+                      {item.t}
+                    </h2>
+                    <p className="text-slate-600 leading-relaxed max-w-xl text-sm md:text-base whitespace-pre-line">
+                      {item.d}
+                    </p>
+                  </div>
                 </div>
-              </div>
+              </ScrollReveal>
             ))}
           </div>
         </div>
       </section>
 
-      {/* Frequently Asked Questions */}
+      {/* Interactive Accordion FAQs */}
       <section className="max-w-4xl mx-auto px-4 md:px-8">
-        <div className="text-center mb-10">
+        <ScrollReveal className="text-center mb-10">
           <span className="text-xs font-semibold uppercase tracking-widest text-[#5c6a58]">
             Common Questions
           </span>
           <h2 className="text-3xl font-black uppercase text-[#1E293B] mt-2">
             Frequently Asked Questions
           </h2>
-        </div>
+        </ScrollReveal>
 
-        <div className="space-y-4">
-          {faqs.map((faq, idx) => (
-            <div key={idx} className="bg-white rounded-2xl p-6 border border-[#e7e0d8] shadow-xs">
-              <h3 className="text-base md:text-lg font-bold text-[#1E293B] flex items-start gap-3">
-                <HelpCircle className="w-5 h-5 text-[#C85A32] shrink-0 mt-0.5" />
-                <span>{faq.q}</span>
-              </h3>
-              <p className="text-slate-600 text-sm mt-3 ml-8 leading-relaxed whitespace-pre-line">{faq.a}</p>
-            </div>
-          ))}
+        <div className="space-y-3">
+          {faqs.map((faq, idx) => {
+            const isOpen = openFaqIdx === idx;
+            return (
+              <div
+                key={idx}
+                className={`bg-white rounded-2xl border transition-colors shadow-xs overflow-hidden ${
+                  isOpen ? 'border-[#C85A32]/50' : 'border-[#e7e0d8] hover:border-[#C85A32]/30'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setOpenFaqIdx(isOpen ? null : idx)}
+                  aria-expanded={isOpen}
+                  className="w-full p-5 sm:p-6 text-left flex items-center justify-between gap-4 cursor-pointer"
+                >
+                  <span className="text-base md:text-lg font-bold text-[#1E293B] flex items-start gap-3">
+                    <HelpCircle className="w-5 h-5 text-[#C85A32] shrink-0 mt-0.5" />
+                    <span>{faq.q}</span>
+                  </span>
+                  <ChevronDown
+                    className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-200 ${
+                      isOpen ? 'rotate-180 text-[#C85A32]' : ''
+                    }`}
+                  />
+                </button>
+                <AnimatePresence initial={false}>
+                  {isOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: 0.24, ease: CRAFT_EASE }}
+                      className="overflow-hidden"
+                    >
+                      <p className="text-slate-600 text-sm px-6 pb-6 pl-14 leading-relaxed whitespace-pre-line">
+                        {faq.a}
+                      </p>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            );
+          })}
         </div>
       </section>
 
       {/* Action Banner */}
       <section className="max-w-5xl mx-auto px-4 md:px-8 text-center pb-8">
-        <div className="bg-[#FAF9F6] border border-[#e7e0d8] rounded-[2.5rem] p-8 md:p-12">
+        <ScrollReveal className="bg-[#FAF9F6] border border-[#e7e0d8] rounded-[2.5rem] p-8 md:p-12">
           <h2 className="text-2xl md:text-3xl font-black uppercase text-[#1E293B] mb-3">
             Ready to Explore Handmade Originals?
           </h2>
@@ -144,10 +183,10 @@ export const HowItWorksPage: React.FC = () => {
           <div className="flex flex-wrap justify-center gap-3">
             <Link
               to="/marketplace"
-              className="btn-terracotta text-sm font-semibold px-7 py-3.5 rounded-full flex items-center gap-2"
+              className="group btn-terracotta text-sm font-semibold px-7 py-3.5 rounded-full flex items-center gap-2"
             >
               <span>Shop All Creations</span>
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
             </Link>
             <button
               type="button"
@@ -163,7 +202,7 @@ export const HowItWorksPage: React.FC = () => {
               Apply as Maker / Creator
             </button>
           </div>
-        </div>
+        </ScrollReveal>
       </section>
     </div>
   );

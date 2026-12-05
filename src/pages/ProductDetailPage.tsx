@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -52,6 +53,8 @@ import {
 } from '../services/supabase';
 import { MultiImageUploader } from '../components/MultiImageUploader';
 import { SEO } from '../components/SEO';
+import { StorefrontProductCard } from '../components/StorefrontProductCard';
+import { ScrollReveal, StaggerGrid, StaggerItem, CRAFT_EASE } from '../components/MotionPrimitives';
 
 const FALLBACK_CRAFT_SVG =
   'data:image/svg+xml;utf8,' +
@@ -782,26 +785,31 @@ export const ProductDetailPage: React.FC = () => {
               onMouseMove={handleMouseMove}
             >
               {isImageLoading && (
-                <div className="absolute inset-0 bg-slate-100 animate-pulse flex items-center justify-center text-slate-400 text-xs">
+                <div className="absolute inset-0 bg-slate-100 animate-pulse flex items-center justify-center text-slate-400 text-xs z-10">
                   Loading craft imagery...
                 </div>
               )}
-              <img
-                src={galleryImages[activeImageIndex]}
-                alt={`${product.title} — Handmade ${product.category || 'Craft'} by ${product.maker || 'Indian Artisan'}`}
-                loading="eager"
-                onLoad={() => setIsImageLoading(false)}
-                className={`w-full h-full object-cover transition-transform duration-200 ease-out ${
-                  isZoomed ? 'scale-150' : 'scale-100'
-                }`}
-                style={
-                  isZoomed
-                    ? {
-                        transformOrigin: `${zoomCoords.x}% ${zoomCoords.y}%`,
-                      }
-                    : undefined
-                }
-              />
+              <AnimatePresence mode="wait">
+                <motion.img
+                  key={galleryImages[activeImageIndex]}
+                  src={galleryImages[activeImageIndex]}
+                  alt={`${product.title} — Handmade ${product.category || 'Craft'} by ${product.maker || 'Indian Artisan'}`}
+                  loading="eager"
+                  initial={{ opacity: 0.45, scale: 1.015 }}
+                  animate={{ opacity: 1, scale: isZoomed ? 1.5 : 1 }}
+                  exit={{ opacity: 0.35 }}
+                  transition={{ duration: 0.24, ease: CRAFT_EASE }}
+                  onLoad={() => setIsImageLoading(false)}
+                  className="w-full h-full object-cover"
+                  style={
+                    isZoomed
+                      ? {
+                          transformOrigin: `${zoomCoords.x}% ${zoomCoords.y}%`,
+                        }
+                      : undefined
+                  }
+                />
+              </AnimatePresence>
             </div>
           </div>
         </div>
@@ -1092,43 +1100,47 @@ export const ProductDetailPage: React.FC = () => {
           {/* Action Buttons: Add to Cart & Prominent Order Now */}
           <div className="sticky bottom-0 bg-white/95 backdrop-blur-sm -mx-4 px-4 py-3 sm:static sm:p-0 sm:bg-transparent sm:mx-0 z-20 border-t sm:border-t-0 border-[#e7e0d8]">
             <div className="flex items-center gap-2.5 sm:gap-3">
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.96 }}
                 onClick={handleAddToCart}
-                className="flex-1 py-3.5 px-4 rounded-full text-xs sm:text-sm font-bold border-2 border-[#1E293B] text-[#1E293B] hover:bg-[#1E293B] hover:text-white btn-press transition flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                className="flex-1 py-3.5 px-4 rounded-full text-xs sm:text-sm font-bold border-2 border-[#1E293B] text-[#1E293B] hover:bg-[#1E293B] hover:text-white transition flex items-center justify-center gap-2 cursor-pointer shadow-xs"
               >
                 <ShoppingCart className="w-4 h-4" /> Add to Cart
-              </button>
+              </motion.button>
 
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.96 }}
                 onClick={handleOrderNow}
-                className="flex-1 py-3.5 px-4 rounded-full text-xs sm:text-sm font-bold bg-[#C85A32] text-white hover:bg-[#a04321] btn-press transition flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-[#C85A32]/25"
+                className="flex-1 py-3.5 px-4 rounded-full text-xs sm:text-sm font-bold bg-[#C85A32] text-white hover:bg-[#a04321] transition flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-[#C85A32]/25"
               >
                 <Zap className="w-4 h-4 fill-current" /> Order Now
-              </button>
+              </motion.button>
 
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.8 }}
                 onClick={handleToggleWishlist}
                 aria-label="Wishlist craft"
-                className={`p-3.5 rounded-full border transition cursor-pointer shrink-0 btn-press ${
+                className={`p-3.5 rounded-full border transition cursor-pointer shrink-0 ${
                   isWishlisted
                     ? 'border-red-200 bg-red-50 text-red-500'
                     : 'border-slate-200 hover:border-slate-300 text-slate-500'
                 }`}
               >
                 <Heart className={`w-4 h-4 ${isWishlisted ? 'fill-red-500' : ''}`} />
-              </button>
+              </motion.button>
 
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.9 }}
                 onClick={handleShare}
                 aria-label="Share craft"
                 className="p-3.5 rounded-xl border border-slate-200 hover:border-slate-300 text-slate-500 hover:text-slate-800 transition cursor-pointer shrink-0"
               >
                 <Share2 className="w-4 h-4" />
-              </button>
+              </motion.button>
             </div>
           </div>
 
@@ -1170,39 +1182,47 @@ export const ProductDetailPage: React.FC = () => {
               )}
             </button>
 
-            {isCostBreakdownOpen && (
-              <div className="p-4 pt-2 space-y-3 bg-[#FAF9F6] border-t border-[#e7e0d8]">
-                <div className="h-2.5 rounded-full overflow-hidden flex bg-slate-200">
-                  <div
-                    style={{ width: `${makerEarningPercent}%` }}
-                    className="bg-[#C85A32] transition-all"
-                    title={`Active Maker Allocation (${makerEarningPercent}%)`}
-                  />
-                  <div
-                    style={{ width: `${Math.max(0, 100 - makerEarningPercent)}%` }}
-                    className="bg-[#1E293B] transition-all"
-                    title="Platform Curation, Packaging & Operations"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5 text-center text-xs">
-                  <div className="p-2.5 rounded-xl bg-white border border-[#e7e0d8]">
-                    <div className="text-[10px] text-slate-400 uppercase font-bold">Maker Payout Allocation</div>
-                    <div className="font-black text-[#C85A32] text-sm tabular-nums">{formatINR(makerShare)}</div>
-                    <div className="text-[10px] text-slate-500 font-semibold">{makerEarningPercent}% of craft price</div>
+            <AnimatePresence initial={false}>
+              {isCostBreakdownOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: -8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.22, ease: CRAFT_EASE }}
+                  className="p-4 pt-2 space-y-3 bg-[#FAF9F6] border-t border-[#e7e0d8]"
+                >
+                  <div className="h-2.5 rounded-full overflow-hidden flex bg-slate-200">
+                    <div
+                      style={{ width: `${makerEarningPercent}%` }}
+                      className="bg-[#C85A32] transition-all"
+                      title={`Active Maker Allocation (${makerEarningPercent}%)`}
+                    />
+                    <div
+                      style={{ width: `${Math.max(0, 100 - makerEarningPercent)}%` }}
+                      className="bg-[#1E293B] transition-all"
+                      title="Platform Curation, Packaging & Operations"
+                    />
                   </div>
-                  <div className="p-2.5 rounded-xl bg-white border border-[#e7e0d8]">
-                    <div className="text-[10px] text-slate-400 uppercase font-bold">Platform &amp; Fulfillment</div>
-                    <div className="font-black text-[#1E293B] text-sm tabular-nums">{formatINR(platformLogisticsShare)}</div>
-                    <div className="text-[10px] text-slate-500 font-semibold">{100 - makerEarningPercent}% ops &amp; gateway</div>
-                  </div>
-                </div>
 
-                <p className="text-[11px] text-slate-500 leading-relaxed">
-                  Under ArtisansKart&apos;s commercial framework, makers receive {makerEarningPercent}% of their agreed base price, subject to the finalized commercial agreement. Checkout totals add {currencySymbol}{packagingFee} protective packaging and {currencySymbol}{shippingFee} shipping (waived on orders over {currencySymbol}{freeShippingThreshold}).
-                </p>
-              </div>
-            )}
+                  <div className="grid grid-cols-2 gap-2.5 text-center text-xs">
+                    <div className="p-2.5 rounded-xl bg-white border border-[#e7e0d8]">
+                      <div className="text-[10px] text-slate-400 uppercase font-bold">Maker Payout Allocation</div>
+                      <div className="font-black text-[#C85A32] text-sm tabular-nums">{formatINR(makerShare)}</div>
+                      <div className="text-[10px] text-slate-500 font-semibold">{makerEarningPercent}% of craft price</div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-white border border-[#e7e0d8]">
+                      <div className="text-[10px] text-slate-400 uppercase font-bold">Platform &amp; Fulfillment</div>
+                      <div className="font-black text-[#1E293B] text-sm tabular-nums">{formatINR(platformLogisticsShare)}</div>
+                      <div className="text-[10px] text-slate-500 font-semibold">{100 - makerEarningPercent}% ops &amp; gateway</div>
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    Under ArtisansKart&apos;s commercial framework, makers receive {makerEarningPercent}% of their agreed base price, subject to the finalized commercial agreement. Checkout totals add {currencySymbol}{packagingFee} protective packaging and {currencySymbol}{shippingFee} shipping (waived on orders over {currencySymbol}{freeShippingThreshold}).
+                  </p>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
       </div>
@@ -1212,25 +1232,33 @@ export const ProductDetailPage: React.FC = () => {
       ========================================================= */}
       <section ref={reviewsSectionRef} className="pt-8 border-t border-[#e7e0d8]">
         {/* Tab Headers */}
-        <div className="flex items-center gap-2 sm:gap-4 overflow-x-auto border-b border-[#e7e0d8] pb-px">
+        <div className="flex items-center gap-2 sm:gap-4 overflow-x-auto border-b border-[#e7e0d8] pb-px no-scrollbar">
           {[
             { id: 'desc', label: 'Description & Craft Story' },
             { id: 'maker', label: 'Maker Details & Studio' },
             { id: 'shipping', label: 'Shipping & Delivery' },
             { id: 'reviews', label: `Customer Reviews (${liveReviewCount})` },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`pb-3 px-3 sm:px-4 text-xs sm:text-sm font-bold transition whitespace-nowrap cursor-pointer border-b-2 ${
-                activeTab === tab.id
-                  ? 'border-[#C85A32] text-[#C85A32]'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+          ].map((tab) => {
+            const isTabActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id as any)}
+                className={`relative pb-3 px-3 sm:px-4 text-xs sm:text-sm font-bold transition whitespace-nowrap cursor-pointer ${
+                  isTabActive ? 'text-[#C85A32]' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                {tab.label}
+                {isTabActive && (
+                  <motion.span
+                    layoutId="pdpTabIndicator"
+                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                    className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-[#C85A32] rounded-full"
+                  />
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {/* Tab Content */}
@@ -1464,7 +1492,7 @@ export const ProductDetailPage: React.FC = () => {
       ========================================================= */}
       {relatedProducts.length > 0 && (
         <section className="pt-8 border-t border-[#e7e0d8] space-y-6">
-          <div className="flex items-end justify-between">
+          <ScrollReveal className="flex items-end justify-between">
             <div>
               <span className="badge-sage text-xs px-3 py-1 rounded-full font-semibold uppercase tracking-wider">
                 Handpicked Pairings
@@ -1474,96 +1502,83 @@ export const ProductDetailPage: React.FC = () => {
             <Link to="/marketplace" className="text-xs font-bold text-[#C85A32] hover:underline">
               View All Crafts →
             </Link>
-          </div>
+          </ScrollReveal>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            {relatedProducts.map((rel) => {
-              const relSlug = getProductSlug(rel);
-              return (
-                <div
-                  key={rel.id}
-                  onClick={() => navigate(`/product/${relSlug}`)}
-                  className="bg-white rounded-2xl p-3 border border-[#e7e0d8] shadow-xs hover:shadow-md hover:border-[#C85A32]/40 transition cursor-pointer flex flex-col justify-between group"
-                >
-                  <div>
-                    <div className="aspect-square rounded-xl overflow-hidden bg-slate-50 mb-2">
-                      <img
-                        src={rel.image}
-                        alt={rel.title}
-                        className="w-full h-full object-cover group-hover:scale-104 transition duration-300"
-                      />
-                    </div>
-                    <p className="text-xs font-bold text-slate-800 truncate group-hover:text-[#C85A32] transition">
-                      {rel.title}
-                    </p>
-                    <p className="text-[11px] text-slate-400">{rel.maker}</p>
-                  </div>
-                  <div className="flex items-center justify-between pt-2">
-                    <span className="font-black text-sm text-[#1E293B]">{formatINR(rel.price)}</span>
-                    <span className="text-[10px] font-bold text-[#C85A32]">View →</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <StaggerGrid className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5" stagger={0.05}>
+            {relatedProducts.map((rel) => (
+              <StaggerItem key={rel.id}>
+                <StorefrontProductCard product={rel} showDescription={false} />
+              </StaggerItem>
+            ))}
+          </StaggerGrid>
         </section>
       )}
 
       {/* =========================================================
           FULL-SCREEN LIGHTBOX MODAL
       ========================================================= */}
-      {isLightboxOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 bg-black/90 z-[70] flex items-center justify-center p-4 animate-in fade-in select-none"
-          onClick={() => setIsLightboxOpen(false)}
-        >
-          <button
+      <AnimatePresence>
+        {isLightboxOpen && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 bg-black/90 z-[70] flex items-center justify-center p-4 select-none"
             onClick={() => setIsLightboxOpen(false)}
-            aria-label="Close photo view"
-            className="absolute top-6 right-6 w-11 h-11 rounded-full bg-white/20 hover:bg-white/40 text-white flex items-center justify-center transition cursor-pointer z-30"
           >
-            <X className="w-6 h-6" />
-          </button>
+            <button
+              onClick={() => setIsLightboxOpen(false)}
+              aria-label="Close photo view"
+              className="absolute top-6 right-6 w-11 h-11 rounded-full bg-white/20 hover:bg-white/40 text-white flex items-center justify-center transition cursor-pointer z-30"
+            >
+              <X className="w-6 h-6" />
+            </button>
 
-          {galleryImages.length > 1 && (
-            <>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setActiveImageIndex((prev) => (prev - 1 + galleryImages.length) % galleryImages.length);
-                }}
-                className="absolute left-6 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/20 hover:bg-white/40 text-white flex items-center justify-center transition cursor-pointer z-30"
-              >
-                <ChevronLeft className="w-6 h-6" />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setActiveImageIndex((prev) => (prev + 1) % galleryImages.length);
-                }}
-                className="absolute right-6 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/20 hover:bg-white/40 text-white flex items-center justify-center transition cursor-pointer z-30"
-              >
-                <ChevronRight className="w-6 h-6" />
-              </button>
-            </>
-          )}
+            {galleryImages.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveImageIndex((prev) => (prev - 1 + galleryImages.length) % galleryImages.length);
+                  }}
+                  className="absolute left-6 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/20 hover:bg-white/40 text-white flex items-center justify-center transition cursor-pointer z-30"
+                >
+                  <ChevronLeft className="w-6 h-6" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveImageIndex((prev) => (prev + 1) % galleryImages.length);
+                  }}
+                  className="absolute right-6 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/20 hover:bg-white/40 text-white flex items-center justify-center transition cursor-pointer z-30"
+                >
+                  <ChevronRight className="w-6 h-6" />
+                </button>
+              </>
+            )}
 
-          <div
-            className="max-w-4xl max-h-[85vh] flex items-center justify-center"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <img
-              src={galleryImages[activeImageIndex]}
-              alt={product.title}
-              className="max-w-full max-h-[85vh] object-contain rounded-2xl shadow-2xl"
-            />
-          </div>
-        </div>
-      )}
+            <motion.div
+              initial={{ scale: 0.94, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              transition={{ duration: 0.22, ease: CRAFT_EASE }}
+              className="max-w-4xl max-h-[85vh] flex items-center justify-center"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <img
+                src={galleryImages[activeImageIndex]}
+                alt={product.title}
+                className="max-w-full max-h-[85vh] object-contain rounded-2xl shadow-2xl"
+              />
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* =========================================================
           ADMIN ONLY IMAGE MANAGEMENT MODAL (Supabase Storage)

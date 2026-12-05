@@ -7426,10 +7426,13 @@ app.post('/api/collections', async (req: Request, res: Response) => {
       if (!collection?.title) {
         return res.status(400).json({ success: false, error: 'Collection title is required.' });
       }
-      const cover = collection.coverImage || collection.featuredImage || collection.img1 || '';
+      const gallery = Array.isArray(collection.galleryImages)
+        ? collection.galleryImages.map((u: unknown) => String(u || '').trim()).filter(Boolean)
+        : [];
+      const cover = collection.coverImage || collection.featuredImage || gallery[0] || collection.img1 || '';
       currentCols.push({
         id: 'col_' + Date.now(),
-        n: String(currentCols.length + 1).padStart(2, '0'),
+        n: String(collection.n || currentCols.length + 1).padStart(2, '0'),
         slug: toUrlSlug(collection.slug || collection.title),
         cat: collection.cat || collection.category || 'Handicrafts',
         category: collection.category || collection.cat || 'Handicrafts',
@@ -7439,9 +7442,13 @@ app.post('/api/collections', async (req: Request, res: Response) => {
         isFeaturedHome: collection.isFeaturedHome !== false,
         coverImage: cover,
         featuredImage: cover,
-        img1: collection.img1 || cover,
-        img2: collection.img2 || '',
-        img3: collection.img3 || '',
+        img1: gallery[0] || collection.img1 || cover,
+        img2: gallery[1] || collection.img2 || '',
+        img3: gallery[2] || collection.img3 || '',
+        galleryImages: gallery,
+        imagePosition: collection.imagePosition || 'center',
+        aspectRatio: collection.aspectRatio || '4/3',
+        imageLayout: collection.imageLayout || 'editorial',
         sortOrder: currentCols.length + 1,
         productIds: Array.isArray(collection.productIds) ? collection.productIds.map(Number) : [],
         seoTitle: collection.seoTitle || '',
@@ -7457,10 +7464,25 @@ app.post('/api/collections', async (req: Request, res: Response) => {
       currentCols = currentCols.map((c) => {
         if (c.id === targetId) {
           const merged = { ...c, ...collection, id: targetId, updatedAt: new Date().toISOString() };
-          const cover = merged.coverImage || merged.featuredImage || merged.img1 || '';
+          const hasExplicitGallery = Array.isArray(collection?.galleryImages);
+          const gallery = hasExplicitGallery
+            ? collection.galleryImages.map((u: unknown) => String(u || '').trim()).filter(Boolean)
+            : Array.isArray(merged.galleryImages)
+            ? merged.galleryImages.map((u: unknown) => String(u || '').trim()).filter(Boolean)
+            : [];
+          const cover = hasExplicitGallery
+            ? gallery[0] || String(collection.coverImage || '').trim()
+            : merged.coverImage || merged.featuredImage || gallery[0] || merged.img1 || '';
           merged.coverImage = cover;
           merged.featuredImage = cover;
-          merged.img1 = merged.img1 || cover;
+          if (hasExplicitGallery || gallery.length > 0) {
+            merged.galleryImages = gallery;
+            merged.img1 = gallery[0] || '';
+            merged.img2 = gallery[1] || '';
+            merged.img3 = gallery[2] || '';
+          } else {
+            merged.img1 = merged.img1 || cover;
+          }
           return merged;
         }
         return c;

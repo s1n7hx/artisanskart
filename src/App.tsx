@@ -1,5 +1,6 @@
 import React, { Suspense } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { MotionConfig } from 'motion/react';
 import { AppProvider } from './context/AppContext';
 import { Layout } from './components/Layout';
 import { HomePage } from './pages/HomePage';
@@ -69,87 +70,89 @@ const RouteLoadingFallback: React.FC = () => (
 
 export default function App() {
   return (
-    <AppProvider>
-      <BrowserRouter>
-        <Suspense fallback={<RouteLoadingFallback />}>
-          <Routes>
-            <Route path="/" element={<Layout />}>
-              <Route index element={<HomePage />} />
-              <Route path="about" element={<AboutPage />} />
-              <Route path="how-it-works" element={<HowItWorksPage />} />
-              <Route path="collections" element={<CollectionsPage />} />
-              <Route path="marketplace" element={<MarketplacePage />} />
-              <Route path="makers" element={<MakerStorefrontPage />} />
-              <Route path="makers/:makerSlug" element={<MakerStorefrontPage />} />
-              <Route path="product/:slug" element={<ProductDetailPage />} />
-              <Route path="checkout" element={<CheckoutPage />} />
-              <Route path="order-confirmation/:orderNumber" element={<OrderConfirmationPage />} />
-              <Route path="order-confirmation" element={<OrderConfirmationPage />} />
-              <Route path="order/:orderNumber" element={<OrderConfirmationPage />} />
-              <Route path="track" element={<OrderTrackingPage />} />
-              <Route path="track/:orderNumber" element={<OrderTrackingPage />} />
-              <Route path="track-order" element={<OrderTrackingPage />} />
-              <Route path="orders" element={<OrderTrackingPage />} />
-              <Route path="shipping-policy" element={<PolicyPage type="shipping" />} />
-              <Route path="returns-refund-policy" element={<PolicyPage type="returns" />} />
-              <Route path="cancellation-policy" element={<PolicyPage type="cancellation" />} />
-              <Route path="privacy-policy" element={<PolicyPage type="privacy" />} />
-              <Route path="terms-and-conditions" element={<PolicyPage type="terms" />} />
-              <Route
-                path="maker"
-                element={
-                  <MakerRouteGuard>
-                    <MakerPortalPage />
-                  </MakerRouteGuard>
-                }
-              />
-              <Route path="become-a-maker" element={<BecomeAMakerPage />} />
-              <Route path="apply-maker" element={<BecomeAMakerPage />} />
-              <Route path="sell-crafts" element={<BecomeAMakerPage />} />
-              <Route path="become-maker" element={<BecomeAMakerPage />} />
-              <Route
-                path="admin"
-                element={
-                  <AdminRouteGuard>
-                    <AdminPortalPage />
-                  </AdminRouteGuard>
-                }
-              />
-              <Route
-                path="admin/cms"
-                element={
-                  <AdminRouteGuard>
-                    <AdminPortalPage />
-                  </AdminRouteGuard>
-                }
-              />
-              <Route
-                path="admin/users"
-                element={
-                  <AdminRouteGuard>
-                    <AdminPortalPage />
-                  </AdminRouteGuard>
-                }
-              />
-              <Route
-                path="admin/applications"
-                element={
-                  <AdminRouteGuard>
-                    <AdminPortalPage />
-                  </AdminRouteGuard>
-                }
-              />
-              <Route path="pending-approval" element={<PendingApprovalPage />} />
-              <Route path="login" element={<LoginPage />} />
-              <Route path="signin" element={<LoginPage />} />
-              <Route path="auth" element={<LoginPage />} />
-              <Route path="auth/callback" element={<AuthCallbackPage />} />
-              <Route path="contact" element={<ContactPage />} />
-              <Route path="*" element={<NotFoundPage />} />
-            </Route>
-          </Routes>
-        </Suspense>
-      </BrowserRouter>
-    </AppProvider>
+    <MotionConfig reducedMotion="user">
+      <AppProvider>
+        <BrowserRouter>
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <Routes>
+              <Route path="/" element={<Layout />}>
+                <Route index element={<HomePage />} />
+                <Route path="about" element={<AboutPage />} />
+                <Route path="how-it-works" element={<HowItWorksPage />} />
+                <Route path="collections" element={<CollectionsPage />} />
+                <Route path="marketplace" element={<MarketplacePage />} />
+                <Route path="makers" element={<MakerStorefrontPage />} />
+                <Route path="makers/:makerSlug" element={<MakerStorefrontPage />} />
+                <Route path="product/:slug" element={<ProductDetailPage />} />
+                <Route path="checkout" element={<CheckoutPage />} />
+                <Route path="order-confirmation/:orderNumber" element={<OrderConfirmationPage />} />
+                <Route path="order-confirmation" element={<OrderConfirmationPage />} />
+                <Route path="order/:orderNumber" element={<OrderConfirmationPage />} />
+                <Route path="track" element={<OrderTrackingPage />} />
+                <Route path="track/:orderNumber" element={<OrderTrackingPage />} />
+                <Route path="track-order" element={<OrderTrackingPage />} />
+                <Route path="orders" element={<OrderTrackingPage />} />
+                <Route path="shipping-policy" element={<PolicyPage type="shipping" />} />
+                <Route path="returns-refund-policy" element={<PolicyPage type="returns" />} />
+                <Route path="cancellation-policy" element={<PolicyPage type="cancellation" />} />
+                <Route path="privacy-policy" element={<PolicyPage type="privacy" />} />
+                <Route path="terms-and-conditions" element={<PolicyPage type="terms" />} />
+                <Route
+                  path="maker"
+                  element={
+                    <MakerRouteGuard>
+                      <MakerPortalPage />
+                    </MakerRouteGuard>
+                  }
+                />
+                <Route path="become-a-maker" element={<BecomeAMakerPage />} />
+                <Route path="apply-maker" element={<BecomeAMakerPage />} />
+                <Route path="sell-crafts" element={<BecomeAMakerPage />} />
+                <Route path="become-maker" element={<BecomeAMakerPage />} />
+                <Route
+                  path="admin"
+                  element={
+                    <AdminRouteGuard>
+                      <AdminPortalPage />
+                    </AdminRouteGuard>
+                  }
+                />
+                <Route
+                  path="admin/cms"
+                  element={
+                    <AdminRouteGuard>
+                      <AdminPortalPage />
+                    </AdminRouteGuard>
+                  }
+                />
+                <Route
+                  path="admin/users"
+                  element={
+                    <AdminRouteGuard>
+                      <AdminPortalPage />
+                    </AdminRouteGuard>
+                  }
+                />
+                <Route
+                  path="admin/applications"
+                  element={
+                    <AdminRouteGuard>
+                      <AdminPortalPage />
+                    </AdminRouteGuard>
+                  }
+                />
+                <Route path="pending-approval" element={<PendingApprovalPage />} />
+                <Route path="login" element={<LoginPage />} />
+                <Route path="signin" element={<LoginPage />} />
+                <Route path="auth" element={<LoginPage />} />
+                <Route path="auth/callback" element={<AuthCallbackPage />} />
+                <Route path="contact" element={<ContactPage />} />
+                <Route path="*" element={<NotFoundPage />} />
+              </Route>
+            </Routes>
+          </Suspense>
+        </BrowserRouter>
+      </AppProvider>
+    </MotionConfig>
   );
 }

@@ -1,19 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { motion } from 'motion/react';
 import {
   ArrowLeft,
   ArrowRight,
   Award,
   Building2,
-  Heart,
   Package,
   Search,
-  ShoppingCart,
   Sparkles,
   Star,
   User,
-  Zap,
-  Check,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
@@ -21,8 +18,10 @@ import {
   fetchPublicMakers,
   PublicMakerStorefront,
 } from '../services/supabase';
-import { getProductSlug, slugify } from '../types';
+import { slugify } from '../types';
 import { SEO } from '../components/SEO';
+import { StorefrontProductCard } from '../components/StorefrontProductCard';
+import { ScrollReveal, StaggerGrid, StaggerItem, CRAFT_EASE } from '../components/MotionPrimitives';
 
 const FALLBACK_CRAFT_SVG =
   'data:image/svg+xml;utf8,' +
@@ -32,9 +31,7 @@ const FALLBACK_CRAFT_SVG =
 
 export const MakerStorefrontPage: React.FC = () => {
   const { makerSlug } = useParams<{ makerSlug?: string }>();
-  const navigate = useNavigate();
-  const { products, addToCart, toggleWishlist, isWishlisted, showToast, websiteSettings } = useApp();
-  const currencySymbol = websiteSettings?.currencySymbol || '₹';
+  const { products } = useApp();
 
   const [makers, setMakers] = useState<PublicMakerStorefront[]>([]);
   const [selectedMaker, setSelectedMaker] = useState<PublicMakerStorefront | null>(null);
@@ -43,7 +40,6 @@ export const MakerStorefrontPage: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategoryFilter, setActiveCategoryFilter] = useState('All');
-  const [justAddedId, setJustAddedId] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -85,18 +81,6 @@ export const MakerStorefrontPage: React.FC = () => {
       active = false;
     };
   }, [makerSlug, products]);
-
-  const formatINR = (n: number) => `${currencySymbol}${Math.round(n).toLocaleString('en-IN')}`;
-
-  const handleQuickAdd = (e: React.MouseEvent, id: number, title: string) => {
-    e.stopPropagation();
-    addToCart(id);
-    setJustAddedId(id);
-    showToast(`Added "${title}" to cart!`, 'shopping-cart');
-    setTimeout(() => {
-      setJustAddedId((curr) => (curr === id ? null : curr));
-    }, 1400);
-  };
 
   const filteredMakers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -310,20 +294,30 @@ export const MakerStorefrontPage: React.FC = () => {
 
             {makerCategories.length > 2 && (
               <div className="flex flex-wrap gap-1.5">
-                {makerCategories.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setActiveCategoryFilter(cat)}
-                    className={`btn-press px-4 py-2 rounded-full text-xs font-semibold transition cursor-pointer ${
-                      activeCategoryFilter === cat
-                        ? 'bg-[#C85A32] text-white shadow-xs'
-                        : 'bg-white border border-[#e7e0d8] text-slate-700 hover:border-[#C85A32]'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
+                {makerCategories.map((cat) => {
+                  const isActive = activeCategoryFilter === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setActiveCategoryFilter(cat)}
+                      className={`relative px-4 py-2 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                        isActive
+                          ? 'text-white'
+                          : 'bg-white border border-[#e7e0d8] text-slate-700 hover:border-[#C85A32]'
+                      }`}
+                    >
+                      {isActive && (
+                        <motion.span
+                          layoutId="makerCategoryPill"
+                          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                          className="absolute inset-0 rounded-full bg-[#C85A32] shadow-xs -z-0"
+                        />
+                      )}
+                      <span className="relative z-10">{cat}</span>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -340,114 +334,22 @@ export const MakerStorefrontPage: React.FC = () => {
               </Link>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-              {makerFilteredProducts.map((p) => {
-                const wishlisted = isWishlisted(p.id);
-                const slug = getProductSlug(p);
-                const isJustAdded = justAddedId === p.id;
-                return (
-                  <div
-                    key={p.id}
-                    onClick={() => navigate(`/product/${slug}`)}
-                    className="card-hover group bg-white rounded-2xl overflow-hidden border border-[#e7e0d8] flex flex-col justify-between cursor-pointer hover:border-[#C85A32]/45"
-                  >
-                    <div>
-                      <div className="relative aspect-[4/3] overflow-hidden bg-[#FAF9F6]">
-                        <img
-                          src={p.image || FALLBACK_CRAFT_SVG}
-                          alt={`${p.title} — Handmade ${p.category} by ${selectedMaker.name}`}
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                          onError={(e) => {
-                            (e.currentTarget as HTMLImageElement).src = FALLBACK_CRAFT_SVG;
-                          }}
-                          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                        />
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleWishlist(p.id);
-                          }}
-                          aria-label={wishlisted ? `Remove ${p.title} from wishlist` : `Save ${p.title} to wishlist`}
-                          className={`btn-press absolute top-3 right-3 w-9 h-9 rounded-full flex items-center justify-center transition shadow-xs cursor-pointer ${
-                            wishlisted
-                              ? 'bg-rose-50 text-rose-600 border border-rose-200'
-                              : 'bg-white/95 text-slate-600 hover:text-rose-600 border border-[#e7e0d8]'
-                          }`}
-                        >
-                          <Heart className={`w-4 h-4 ${wishlisted ? 'fill-rose-500' : ''}`} />
-                        </button>
-                      </div>
-
-                      <div className="p-4 pb-2">
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5c6a58]">
-                          {p.category}
-                        </span>
-                        <h3 className="font-bold text-[#1E293B] text-base mt-1 line-clamp-1 group-hover:text-[#C85A32] transition">
-                          {p.title}
-                        </h3>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          {p.reviews > 0 ? `★ ${p.rating} (${p.reviews})` : 'Made on order'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="p-4 pt-2 space-y-2.5">
-                      <div className="flex items-center justify-between pt-2 border-t border-[#f0eae1]">
-                        <span className="text-xl font-black text-[#1E293B] tabular-nums">
-                          {formatINR(p.price)}
-                        </span>
-                        <Link
-                          to={`/product/${slug}`}
-                          onClick={(e) => e.stopPropagation()}
-                          className="text-xs font-semibold text-[#1E293B] underline decoration-[#C85A32] underline-offset-4 hover:text-[#C85A32]"
-                        >
-                          View Details
-                        </Link>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={(e) => handleQuickAdd(e, p.id, p.title)}
-                          className={`btn-press px-3 py-2.5 rounded-full text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                            isJustAdded
-                              ? 'bg-emerald-600 border border-emerald-600 text-white'
-                              : 'border border-[#1E293B] text-[#1E293B] hover:bg-[#1E293B] hover:text-white'
-                          }`}
-                        >
-                          {isJustAdded ? (
-                            <>
-                              <Check className="w-3.5 h-3.5" />
-                              <span>Added</span>
-                            </>
-                          ) : (
-                            <>
-                              <ShoppingCart className="w-3.5 h-3.5" />
-                              <span>Add to Cart</span>
-                            </>
-                          )}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            addToCart(p.id);
-                            navigate(`/checkout?product=${slug}&qty=1`);
-                          }}
-                          className="btn-press px-3 py-2.5 rounded-full bg-[#C85A32] text-white hover:bg-[#b04a25] text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
-                        >
-                          <Zap className="w-3.5 h-3.5 fill-current" />
-                          <span>Order Now</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <StaggerGrid
+              key={activeCategoryFilter}
+              immediate
+              stagger={0.04}
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6"
+            >
+              {makerFilteredProducts.map((p) => (
+                <StaggerItem key={p.id}>
+                  <StorefrontProductCard
+                    product={p}
+                    showDescription={false}
+                    makerOverrideName={selectedMaker.name}
+                  />
+                </StaggerItem>
+              ))}
+            </StaggerGrid>
           )}
         </section>
 
@@ -537,95 +439,98 @@ export const MakerStorefrontPage: React.FC = () => {
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+        <StaggerGrid key={searchQuery} immediate className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6" stagger={0.05}>
           {filteredMakers.map((maker) => {
             const targetSlug = maker.slug || slugify(maker.name);
             const previewImg = maker.products[0]?.image;
             const showAvatar = Boolean(maker.avatarUrl && !maker.hidePhoto);
             return (
-              <Link
-                key={maker.id || targetSlug}
-                to={`/makers/${targetSlug}`}
-                className="group bg-white rounded-2xl border border-[#e7e0d8] overflow-hidden hover:border-[#C85A32]/50 card-hover flex flex-col"
-              >
-                {/* Preview Strip */}
-                <div className="h-44 bg-[#FAF9F6] relative overflow-hidden border-b border-[#e7e0d8]">
-                  {previewImg ? (
-                    <img
-                      src={previewImg}
-                      alt={`${maker.name} — ${maker.craftSpecialty}`}
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-slate-300">
-                      <Sparkles className="w-8 h-8" />
-                    </div>
-                  )}
-                  <span className="absolute top-3 left-3 bg-white/95 text-[#1E293B] text-[11px] font-semibold px-3 py-1 rounded-full border border-[#e7e0d8]">
-                    {maker.productsCount} {maker.productsCount === 1 ? 'Craft' : 'Crafts'}
-                  </span>
-                </div>
-
-                {/* Studio Details */}
-                <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
-                  <div className="flex items-start gap-3.5">
-                    {showAvatar ? (
-                      <img
-                        src={maker.avatarUrl}
-                        alt={maker.name}
-                        className="w-11 h-11 rounded-full object-cover border border-[#e7e0d8] shrink-0"
-                        referrerPolicy="no-referrer"
-                      />
-                    ) : maker.hidePhoto && maker.studioLogoUrl ? (
-                      <img
-                        src={maker.studioLogoUrl}
-                        alt={maker.studio || maker.name}
-                        className="w-11 h-11 rounded-full object-cover border border-[#e7e0d8] shrink-0"
-                        referrerPolicy="no-referrer"
-                      />
-                    ) : (
-                      <div className="w-11 h-11 rounded-full bg-[#C85A32]/10 border border-[#C85A32]/20 text-[#C85A32] font-black text-lg flex items-center justify-center shrink-0">
-                        {maker.name.charAt(0).toUpperCase()}
-                      </div>
-                    )}
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C85A32] truncate">
-                          {maker.craftSpecialty}
-                        </span>
-                        {maker.reviewCount > 0 && (
-                          <span className="text-xs font-bold text-slate-700 flex items-center gap-1 shrink-0">
-                            <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                            {maker.averageRating}
-                          </span>
-                        )}
-                      </div>
-                      <h2 className="text-lg font-bold text-[#1E293B] group-hover:text-[#C85A32] transition truncate">
-                        {maker.name}
-                      </h2>
-                      <p className="text-xs text-slate-500 flex items-center gap-1 truncate">
-                        <Building2 className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">{maker.studio}</span>
-                      </p>
-                      {maker.bio && (
-                        <p className="text-xs text-slate-600 line-clamp-2 pt-1 leading-relaxed">
-                          {maker.bio}
-                        </p>
+              <StaggerItem key={maker.id || targetSlug}>
+                <motion.div whileHover={{ y: -4 }} transition={{ duration: 0.22, ease: CRAFT_EASE }} className="h-full">
+                  <Link
+                    to={`/makers/${targetSlug}`}
+                    className="group bg-white rounded-2xl border border-[#e7e0d8] overflow-hidden hover:border-[#C85A32]/50 hover:shadow-md transition flex flex-col h-full"
+                  >
+                    {/* Preview Strip */}
+                    <div className="h-44 bg-[#FAF9F6] relative overflow-hidden border-b border-[#e7e0d8]">
+                      {previewImg ? (
+                        <img
+                          src={previewImg}
+                          alt={`${maker.name} — ${maker.craftSpecialty}`}
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-slate-300">
+                          <Sparkles className="w-8 h-8" />
+                        </div>
                       )}
+                      <span className="absolute top-3 left-3 bg-white/95 text-[#1E293B] text-[11px] font-semibold px-3 py-1 rounded-full border border-[#e7e0d8]">
+                        {maker.productsCount} {maker.productsCount === 1 ? 'Craft' : 'Crafts'}
+                      </span>
                     </div>
-                  </div>
 
-                  <div className="pt-3 border-t border-[#f0eae1] flex items-center justify-between text-xs font-bold text-[#1E293B] group-hover:text-[#C85A32] transition">
-                    <span>Visit Studio Storefront</span>
-                    <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
-                  </div>
-                </div>
-              </Link>
+                    {/* Studio Details */}
+                    <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
+                      <div className="flex items-start gap-3.5">
+                        {showAvatar ? (
+                          <img
+                            src={maker.avatarUrl}
+                            alt={maker.name}
+                            className="w-11 h-11 rounded-full object-cover border border-[#e7e0d8] shrink-0"
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : maker.hidePhoto && maker.studioLogoUrl ? (
+                          <img
+                            src={maker.studioLogoUrl}
+                            alt={maker.studio || maker.name}
+                            className="w-11 h-11 rounded-full object-cover border border-[#e7e0d8] shrink-0"
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : (
+                          <div className="w-11 h-11 rounded-full bg-[#C85A32]/10 border border-[#C85A32]/20 text-[#C85A32] font-black text-lg flex items-center justify-center shrink-0">
+                            {maker.name.charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C85A32] truncate">
+                              {maker.craftSpecialty}
+                            </span>
+                            {maker.reviewCount > 0 && (
+                              <span className="text-xs font-bold text-slate-700 flex items-center gap-1 shrink-0">
+                                <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                                {maker.averageRating}
+                              </span>
+                            )}
+                          </div>
+                          <h2 className="text-lg font-bold text-[#1E293B] group-hover:text-[#C85A32] transition truncate">
+                            {maker.name}
+                          </h2>
+                          <p className="text-xs text-slate-500 flex items-center gap-1 truncate">
+                            <Building2 className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{maker.studio}</span>
+                          </p>
+                          {maker.bio && (
+                            <p className="text-xs text-slate-600 line-clamp-2 pt-1 leading-relaxed">
+                              {maker.bio}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="pt-3 border-t border-[#f0eae1] flex items-center justify-between text-xs font-bold text-[#1E293B] group-hover:text-[#C85A32] transition">
+                        <span>Visit Studio Storefront</span>
+                        <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
+                      </div>
+                    </div>
+                  </Link>
+                </motion.div>
+              </StaggerItem>
             );
           })}
-        </div>
+        </StaggerGrid>
       )}
     </div>
   );

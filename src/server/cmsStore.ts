@@ -1124,42 +1124,135 @@ export async function saveCategoriesList(
   return clean;
 }
 
+const VALID_COL_POSITIONS = new Set(['center', 'top', 'bottom', 'left', 'right']);
+const VALID_COL_RATIOS = new Set(['4/3', '16/10', '3/2', '1/1', '16/9']);
+const VALID_COL_LAYOUTS = new Set(['editorial', 'single', 'split', 'grid']);
+
+function isSafeMediaUrl(url: string): boolean {
+  const s = url.trim();
+  if (!s) return false;
+  if (s.startsWith('/') && !s.startsWith('//')) return true;
+  if (s.startsWith('data:image/')) return true;
+  try {
+    const parsed = new URL(s);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function normalizeCollectionGallery(c: Partial<CollectionItem>): {
+  coverImage: string;
+  featuredImage: string;
+  img1: string;
+  img2: string;
+  img3: string;
+  galleryImages: string[];
+  imagePosition: CollectionItem['imagePosition'];
+  aspectRatio: CollectionItem['aspectRatio'];
+  imageLayout: CollectionItem['imageLayout'];
+} {
+  const hasExplicitGallery = Array.isArray(c.galleryImages);
+  const rawList = hasExplicitGallery
+    ? c.galleryImages!
+    : [c.coverImage, c.featuredImage, c.img1, c.img2, c.img3];
+
+  const seen = new Set<string>();
+  const galleryImages: string[] = [];
+  for (const item of rawList) {
+    const url = typeof item === 'string' ? item.trim() : '';
+    if (url && isSafeMediaUrl(url) && !seen.has(url)) {
+      seen.add(url);
+      galleryImages.push(url);
+      if (galleryImages.length >= 10) break;
+    }
+  }
+
+  const explicitCover = typeof c.coverImage === 'string' ? c.coverImage.trim() : '';
+  const coverImage = hasExplicitGallery
+    ? galleryImages[0] || (explicitCover && isSafeMediaUrl(explicitCover) ? explicitCover : '')
+    : (explicitCover && isSafeMediaUrl(explicitCover) ? explicitCover : '') ||
+      (typeof c.featuredImage === 'string' && isSafeMediaUrl(c.featuredImage.trim()) ? c.featuredImage.trim() : '') ||
+      galleryImages[0] ||
+      '';
+
+  if (coverImage && !seen.has(coverImage)) {
+    galleryImages.unshift(coverImage);
+  }
+
+  return {
+    coverImage,
+    featuredImage: coverImage,
+    img1: galleryImages[0] || coverImage || '',
+    img2: galleryImages[1] || '',
+    img3: galleryImages[2] || '',
+    galleryImages,
+    imagePosition: VALID_COL_POSITIONS.has(String(c.imagePosition || ''))
+      ? (c.imagePosition as CollectionItem['imagePosition'])
+      : 'center',
+    aspectRatio: VALID_COL_RATIOS.has(String(c.aspectRatio || ''))
+      ? (c.aspectRatio as CollectionItem['aspectRatio'])
+      : '4/3',
+    imageLayout: VALID_COL_LAYOUTS.has(String(c.imageLayout || ''))
+      ? (c.imageLayout as CollectionItem['imageLayout'])
+      : 'editorial',
+  };
+}
+
 export async function loadCollectionsList(reader: SupabaseClient): Promise<CollectionItem[]> {
   let tableCols: CollectionItem[] | null = null;
+  const stored = await readSettingKey<CollectionItem[] | null>(reader, 'collections_v1', null);
+  const storedById = new Map<string, CollectionItem>();
+  if (Array.isArray(stored)) {
+    stored.forEach((item) => {
+      if (item?.id) storedById.set(String(item.id), item);
+    });
+  }
+
   try {
     const { data, error } = await reader
       .from('collections')
       .select('*')
       .order('sort_order', { ascending: true });
     if (!error && Array.isArray(data) && data.length > 0) {
-      tableCols = data.map((row: any, idx: number) => ({
-        id: row.id,
-        n: String(idx + 1).padStart(2, '0'),
-        slug: row.slug,
-        cat: row.cat_label || row.category_name || 'Handcrafted',
-        category: row.category_name || 'Handicrafts',
-        title: row.title,
-        desc: row.description || '',
-        published: row.is_published !== false,
-        isFeaturedHome: row.is_featured_home !== false,
-        featuredImage: row.cover_image || row.img1 || '',
-        coverImage: row.cover_image || row.img1 || '',
-        img1: row.img1 || row.cover_image || '',
-        img2: row.img2 || '',
-        img3: row.img3 || '',
-        sortOrder: Number(row.sort_order ?? idx + 1),
-        productIds: Array.isArray(row.product_ids) ? row.product_ids.map(Number) : [],
-        seoTitle: row.seo_title || '',
-        seoDescription: row.seo_description || '',
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-      }));
+      tableCols = data.map((row: any, idx: number) => {
+        const meta = storedById.get(String(row.id));
+        const base: CollectionItem = {
+          id: row.id,
+          n: meta?.n || String(idx + 1).padStart(2, '0'),
+          slug: row.slug,
+          cat: row.cat_label || row.category_name || 'Handcrafted',
+          category: row.category_name || 'Handicrafts',
+          title: row.title,
+          desc: row.description || '',
+          published: row.is_published !== false,
+          isFeaturedHome: row.is_featured_home !== false,
+          featuredImage: row.cover_image || row.img1 || '',
+          coverImage: row.cover_image || row.img1 || '',
+          img1: row.img1 || row.cover_image || '',
+          img2: row.img2 || '',
+          img3: row.img3 || '',
+          galleryImages: meta?.galleryImages,
+          imagePosition: meta?.imagePosition,
+          aspectRatio: meta?.aspectRatio,
+          imageLayout: meta?.imageLayout,
+          sortOrder: Number(row.sort_order ?? idx + 1),
+          productIds: Array.isArray(row.product_ids) ? row.product_ids.map(Number) : [],
+          seoTitle: row.seo_title || '',
+          seoDescription: row.seo_description || '',
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+        };
+        return {
+          ...base,
+          ...normalizeCollectionGallery(base),
+        };
+      });
     }
   } catch {}
 
   if (tableCols && tableCols.length > 0) return tableCols;
 
-  const stored = await readSettingKey<CollectionItem[] | null>(reader, 'collections_v1', null);
   if (Array.isArray(stored) && stored.length > 0) {
     return stored.map((c, idx) => ({
       ...c,
@@ -1170,16 +1263,17 @@ export async function loadCollectionsList(reader: SupabaseClient): Promise<Colle
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/(^-|-$)/g, ''),
-      coverImage: c.coverImage || c.featuredImage || c.img1 || '',
-      featuredImage: c.featuredImage || c.coverImage || c.img1 || '',
-      img1: c.img1 || c.coverImage || c.featuredImage || '',
+      ...normalizeCollectionGallery(c),
       isFeaturedHome: c.isFeaturedHome !== false,
       sortOrder: Number(c.sortOrder ?? idx + 1),
       productIds: Array.isArray(c.productIds) ? c.productIds.map(Number) : [],
     }));
   }
 
-  return DEFAULT_COLLECTIONS;
+  return DEFAULT_COLLECTIONS.map((c) => ({
+    ...c,
+    ...normalizeCollectionGallery(c),
+  }));
 }
 
 export async function saveCollectionsList(
@@ -1187,11 +1281,11 @@ export async function saveCollectionsList(
   cols: CollectionItem[]
 ): Promise<CollectionItem[]> {
   const cleanCols = cols.map((c, idx) => {
-    const cover = c.coverImage || c.featuredImage || c.img1 || '';
+    const media = normalizeCollectionGallery(c);
     return {
       ...c,
       id: c.id || `col_${Date.now()}_${idx}`,
-      n: String(idx + 1).padStart(2, '0'),
+      n: c.n?.trim() || String(idx + 1).padStart(2, '0'),
       slug:
         c.slug ||
         String(c.title || '')
@@ -1205,11 +1299,7 @@ export async function saveCollectionsList(
       desc: String(c.desc || '').trim(),
       published: c.published !== false,
       isFeaturedHome: c.isFeaturedHome !== false,
-      coverImage: cover,
-      featuredImage: cover,
-      img1: c.img1 || cover,
-      img2: c.img2 || '',
-      img3: c.img3 || '',
+      ...media,
       sortOrder: idx + 1,
       productIds: Array.isArray(c.productIds) ? c.productIds.map(Number).filter(Number.isFinite) : [],
       seoTitle: c.seoTitle || '',

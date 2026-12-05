@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
+import { AnimatePresence, motion, useScroll, useMotionValueEvent } from 'motion/react';
 import {
   ShoppingBag,
   Search,
@@ -11,9 +12,16 @@ import {
   User,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { CRAFT_EASE } from './MotionPrimitives';
 
 export const Navbar: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const { scrollY } = useScroll();
+  useMotionValueEvent(scrollY, 'change', (latest) => {
+    const next = latest > 14;
+    if (next !== scrolled) setScrolled(next);
+  });
   const {
     cartCount,
     wishlistCount,
@@ -83,7 +91,11 @@ export const Navbar: React.FC = () => {
   const announcement = websiteSettings?.announcementBar;
 
   return (
-    <header className="sticky top-0 z-50 glass-panel border-t-0 border-x-0 border-b border-[#e7e0d8]/80 w-full max-w-[100vw]">
+    <header
+      className={`sticky top-0 z-50 glass-panel border-t-0 border-x-0 border-b border-[#e7e0d8]/80 w-full max-w-[100vw] transition-shadow duration-300 ${
+        scrolled ? 'shadow-md bg-[#FAF9F6]/95' : ''
+      }`}
+    >
       {announcement?.enabled && announcement.message && (
         <div className="bg-[#1E293B] text-white text-xs py-2 px-4 text-center flex items-center justify-center gap-2 flex-wrap">
           <span className="font-medium">{announcement.message}</span>
@@ -164,39 +176,57 @@ export const Navbar: React.FC = () => {
           </div>
 
           {/* Saved Wishlist Quick Filter Link */}
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.94 }}
             onClick={() => navigate('/marketplace?saved=true')}
             className="hidden sm:flex relative w-10 h-10 rounded-full bg-white border border-[#e7e0d8] items-center justify-center hover:border-[#C85A32] transition cursor-pointer touch-manipulation"
             aria-label={`Saved crafts (${wishlistCount})`}
             title="Saved Wishlist"
           >
-            <Heart className={`w-4 h-4 ${wishlistCount > 0 ? 'text-[#C85A32] fill-[#C85A32]' : 'text-[#1E293B]'}`} />
-            {wishlistCount > 0 && (
-              <span className="absolute -top-1 -right-1 bg-slate-900 text-white text-[10px] font-bold rounded-full min-w-[17px] h-[17px] px-1 flex items-center justify-center tabular-nums">
-                {wishlistCount}
-              </span>
-            )}
-          </button>
+            <Heart className={`w-4 h-4 transition-colors ${wishlistCount > 0 ? 'text-[#C85A32] fill-[#C85A32]' : 'text-[#1E293B]'}`} />
+            <AnimatePresence mode="popLayout">
+              {wishlistCount > 0 && (
+                <motion.span
+                  key={wishlistCount}
+                  initial={{ scale: 0.5, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.5, opacity: 0 }}
+                  transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                  className="absolute -top-1 -right-1 bg-slate-900 text-white text-[10px] font-bold rounded-full min-w-[17px] h-[17px] px-1 flex items-center justify-center tabular-nums"
+                >
+                  {wishlistCount}
+                </motion.span>
+              )}
+            </AnimatePresence>
+          </motion.button>
 
           {/* Cart Button */}
-          <button
+          <motion.button
             id="cartBtn"
             type="button"
+            whileTap={{ scale: 0.94 }}
             onClick={() => setIsCartOpen(true)}
             className="relative w-10 h-10 rounded-full bg-white border border-[#e7e0d8] flex items-center justify-center hover:border-[#C85A32] transition cursor-pointer touch-manipulation shrink-0"
             aria-label={`Open shopping cart (${cartCount} items)`}
           >
             <ShoppingBag className="w-4 h-4 text-[#1E293B]" />
-            {cartCount > 0 && (
-              <span
-                id="cartCount"
-                className="absolute -top-1 -right-1 bg-[#C85A32] text-white text-[10px] font-bold rounded-full min-w-[17px] h-[17px] px-1 flex items-center justify-center tabular-nums"
-              >
-                {cartCount}
-              </span>
-            )}
-          </button>
+            <AnimatePresence mode="popLayout">
+              {cartCount > 0 && (
+                <motion.span
+                  key={cartCount}
+                  id="cartCount"
+                  initial={{ scale: 0.5, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.5, opacity: 0 }}
+                  transition={{ type: 'spring', stiffness: 520, damping: 22 }}
+                  className="absolute -top-1 -right-1 bg-[#C85A32] text-white text-[10px] font-bold rounded-full min-w-[17px] h-[17px] px-1 flex items-center justify-center tabular-nums"
+                >
+                  {cartCount}
+                </motion.span>
+              )}
+            </AnimatePresence>
+          </motion.button>
 
           {/* Account / Sign In Button */}
           <button
@@ -250,17 +280,28 @@ export const Navbar: React.FC = () => {
       </div>
 
       {/* Mobile Navigation Drawer + Backdrop */}
-      {mobileMenuOpen && (
-        <>
-          <div
-            aria-hidden="true"
-            onClick={() => setMobileMenuOpen(false)}
-            className="lg:hidden fixed inset-x-0 top-16 bottom-0 bg-black/30 backdrop-blur-[2px] z-40 transition-opacity"
-          />
-          <div
-            id="mobileNavDrawer"
-            className="lg:hidden relative z-50 border-t border-[#e7e0d8] bg-[#FAF9F6] px-4 py-5 shadow-2xl max-h-[82vh] overflow-y-auto space-y-3 page-enter"
-          >
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <>
+            <motion.div
+              key="mobile-backdrop"
+              aria-hidden="true"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              onClick={() => setMobileMenuOpen(false)}
+              className="lg:hidden fixed inset-x-0 top-16 bottom-0 bg-black/30 backdrop-blur-[2px] z-40"
+            />
+            <motion.div
+              key="mobile-drawer"
+              id="mobileNavDrawer"
+              initial={{ opacity: 0, y: -12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              transition={{ duration: 0.24, ease: CRAFT_EASE }}
+              className="lg:hidden relative z-50 border-t border-[#e7e0d8] bg-[#FAF9F6] px-4 py-5 shadow-2xl max-h-[82vh] overflow-y-auto space-y-3"
+            >
             <div className="grid grid-cols-2 gap-2.5">
             {headerLinks.map((link) => (
               <NavLink
@@ -336,9 +377,10 @@ export const Navbar: React.FC = () => {
               {currentUser ? 'Account' : 'Sign In'}
             </button>
           </div>
-        </div>
+          </motion.div>
         </>
-      )}
+        )}
+      </AnimatePresence>
     </header>
   );
 };

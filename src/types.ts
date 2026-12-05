@@ -282,6 +282,10 @@ export interface CartItem {
   selectedOptions?: Record<string, string>;
 }
 
+export type CollectionImagePosition = 'center' | 'top' | 'bottom' | 'left' | 'right';
+export type CollectionAspectRatio = '4/3' | '16/10' | '3/2' | '1/1' | '16/9';
+export type CollectionImageLayout = 'editorial' | 'single' | 'split' | 'grid';
+
 export interface CollectionItem {
   id?: string;
   n?: string;
@@ -297,6 +301,10 @@ export interface CollectionItem {
   img1?: string;
   img2?: string;
   img3?: string;
+  galleryImages?: string[];
+  imagePosition?: CollectionImagePosition;
+  aspectRatio?: CollectionAspectRatio;
+  imageLayout?: CollectionImageLayout;
   sortOrder?: number;
   productIds?: number[];
   seoTitle?: string;

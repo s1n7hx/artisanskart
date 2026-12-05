@@ -4,6 +4,7 @@ import { Heart, ShieldCheck, ArrowRight, Flower2, Scissors, Palette, Paintbrush,
 import { SEO } from '../components/SEO';
 import { ABOUT_TEXT } from '../data';
 import { useApp } from '../context/AppContext';
+import { ScrollReveal, StaggerGrid, StaggerItem } from '../components/MotionPrimitives';
 
 export const AboutPage: React.FC = () => {
   const { cmsPages, websiteSettings, makerEarningPercent } = useApp();
@@ -115,53 +116,57 @@ export const AboutPage: React.FC = () => {
 
       {/* Three Guiding Pillars */}
       <section className="max-w-7xl mx-auto px-4 md:px-8">
-        <div className="text-center max-w-xl mx-auto mb-12">
+        <ScrollReveal className="text-center max-w-xl mx-auto mb-12">
           <span className="text-xs font-semibold uppercase tracking-widest text-[#C85A32]">
             Our Guiding Pillars
           </span>
           <h2 className="text-3xl md:text-4xl font-black uppercase text-[#1E293B] mt-2">
             Transparent Economics for Handmade Goods
           </h2>
-        </div>
+        </ScrollReveal>
 
-        <div className="grid md:grid-cols-3 gap-6">
+        <StaggerGrid className="grid md:grid-cols-3 gap-6" stagger={0.07}>
           {highlights.map((pillar, idx) => {
             const Icon = pillarIcons[idx % pillarIcons.length];
             const colorCls = pillarIconClasses[idx % pillarIconClasses.length];
             return (
-              <div key={`${pillar.title}-${idx}`} className="bg-white rounded-3xl p-8 border border-[#e7e0d8] shadow-xs">
-                <div className={`w-12 h-12 rounded-full ${colorCls} flex items-center justify-center mb-5`}>
-                  <Icon className="w-6 h-6" />
-                </div>
-                <h3 className="text-xl font-bold text-[#1E293B] mb-2.5">{pillar.title}</h3>
-                <p className="text-slate-600 text-sm leading-relaxed mb-4 whitespace-pre-line">
-                  {pillar.description}
-                </p>
-                {pillar.badge && (
-                  <div className="bg-[#FAF9F6] p-3 rounded-2xl text-xs font-semibold text-slate-700">
-                    {pillar.badge}
+              <StaggerItem key={`${pillar.title}-${idx}`}>
+                <div className="bg-white rounded-3xl p-8 border border-[#e7e0d8] shadow-xs hover:border-[#C85A32]/40 transition h-full">
+                  <div className={`w-12 h-12 rounded-full ${colorCls} flex items-center justify-center mb-5`}>
+                    <Icon className="w-6 h-6" />
                   </div>
-                )}
-              </div>
+                  <h3 className="text-xl font-bold text-[#1E293B] mb-2.5">{pillar.title}</h3>
+                  <p className="text-slate-600 text-sm leading-relaxed mb-4 whitespace-pre-line">
+                    {pillar.description}
+                  </p>
+                  {pillar.badge && (
+                    <div className="bg-[#FAF9F6] p-3 rounded-2xl text-xs font-semibold text-slate-700">
+                      {pillar.badge}
+                    </div>
+                  )}
+                </div>
+              </StaggerItem>
             );
           })}
-        </div>
+        </StaggerGrid>
       </section>
 
       {/* Optional Body Paragraphs */}
       {content.bodyParagraphs && content.bodyParagraphs.length > 0 && (
         <section className="max-w-5xl mx-auto px-4 md:px-8 space-y-4">
           {content.bodyParagraphs.map((para, idx) => (
-            <div key={idx} className="bg-white rounded-3xl p-6 md:p-8 border border-[#e7e0d8] shadow-xs">
-              <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">{para}</p>
-            </div>
+            <ScrollReveal key={idx} delay={idx * 0.05}>
+              <div className="bg-white rounded-3xl p-6 md:p-8 border border-[#e7e0d8] shadow-xs">
+                <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">{para}</p>
+              </div>
+            </ScrollReveal>
           ))}
         </section>
       )}
 
       {/* Bottom Action Section */}
       <section className="max-w-5xl mx-auto px-4 md:px-8 text-center pb-8">
-        <div className="bg-[#1E293B] text-white rounded-[2.5rem] p-8 md:p-12 shadow-xl">
+        <ScrollReveal className="bg-[#1E293B] text-white rounded-[2.5rem] p-8 md:p-12 shadow-xl">
           <h2 className="text-3xl md:text-4xl font-black uppercase mb-4">
             Ready to Support Independent Makers?
           </h2>
@@ -171,10 +176,10 @@ export const AboutPage: React.FC = () => {
           <div className="flex flex-wrap justify-center gap-4">
             <Link
               to="/marketplace"
-              className="btn-terracotta text-sm font-semibold px-7 py-3.5 rounded-full flex items-center gap-2"
+              className="group btn-terracotta text-sm font-semibold px-7 py-3.5 rounded-full flex items-center gap-2"
             >
               <span>Explore Marketplace</span>
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
             </Link>
             <Link
               to="/makers"
@@ -183,7 +188,7 @@ export const AboutPage: React.FC = () => {
               Meet Our Makers
             </Link>
           </div>
-        </div>
+        </ScrollReveal>
       </section>
     </div>
   );
