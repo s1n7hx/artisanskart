@@ -134,7 +134,7 @@ export const AdminPortalPage: React.FC = () => {
     fetchApprovedMakers()
       .then((list) => setMakersFallback(list))
       .catch(() => {});
-  }, [usersList.length]);
+  }, [usersList, products]);
 
   const isMasterAdmin =
     (currentUser?.email || '').trim().toLowerCase() === MASTER_ADMIN_EMAIL.toLowerCase() ||
@@ -343,6 +343,7 @@ export const AdminPortalPage: React.FC = () => {
             currencySymbol={currencySymbol}
             onUpdateGlobalCommission={updateMakerEarningPercent}
             onRefreshAll={() => refreshCatalogAndMakers(true)}
+            onRefreshUsers={refreshUsersList}
             showToast={showToast}
           />
         )}

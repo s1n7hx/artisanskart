@@ -353,7 +353,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const targetUser = usersList.find((u) => u.id === userId);
     try {
       await updateSupabaseUserRole(userId, newRole, targetUser?.email, targetUser?.school);
-      await refreshUsersList();
+      await Promise.all([refreshUsersList(), refreshCatalogAndMakers(false)]);
       if (currentUser && currentUser.id === userId) {
         const refreshedSelf = await fetchMySessionProfile();
         if (refreshedSelf) setCurrentUser(mapProfileToUserAccount(refreshedSelf));
@@ -372,7 +372,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const targetUser = usersList.find((u) => u.id === userId);
     try {
       await updateSupabaseUserStatus(userId, newStatus, targetUser?.email);
-      await refreshUsersList();
+      await Promise.all([refreshUsersList(), refreshCatalogAndMakers(false)]);
       if (currentUser && currentUser.id === userId) {
         const refreshedSelf = await fetchMySessionProfile();
         if (refreshedSelf) setCurrentUser(mapProfileToUserAccount(refreshedSelf));
@@ -391,7 +391,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const targetUser = usersList.find((u) => u.id === userId);
     try {
       await updateUserRoleAndStatus(userId, newRole, newStatus, targetUser?.email, targetUser?.school);
-      await refreshUsersList();
+      await Promise.all([refreshUsersList(), refreshCatalogAndMakers(false)]);
       if (currentUser && currentUser.id === userId) {
         const refreshedSelf = await fetchMySessionProfile();
         if (refreshedSelf) setCurrentUser(mapProfileToUserAccount(refreshedSelf));
@@ -418,28 +418,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   ) => {
     const trimmedEmail = email.trim().toLowerCase();
     const displayName = name.trim() || trimmedEmail.split('@')[0];
-    const studioName = school?.trim() || (role === 'admin' ? 'ArtisansKart Platform Headquarters' : 'Independent Studio Guild');
+    const studioName = school?.trim() || (role === 'admin' ? 'ArtisansKart Platform Headquarters' : 'Independent Craft Studio');
 
     try {
       await authorizeNewEmail({
         email: trimmedEmail,
         name: displayName,
         role,
+        status,
         school: studioName,
         authorized_by: currentUser?.email || MASTER_ADMIN_EMAIL,
       });
 
-      await refreshUsersList();
+      await Promise.all([refreshUsersList(), refreshCatalogAndMakers(false)]);
 
       if (currentUser && currentUser.email.toLowerCase() === trimmedEmail) {
         setUserRole(role);
         setUserStatus(status);
       }
 
-      showToast(`Authorized ${trimmedEmail} for ${role.toUpperCase()} role in Supabase!`, 'check-circle-2');
+      showToast(`Saved ${displayName} (${trimmedEmail}) as ${role.toUpperCase()} in Supabase!`, 'check-circle-2');
     } catch (err: any) {
       console.error('Authorization error:', err);
-      showToast(`Failed to authorize email: ${err.message}`, 'alert-circle');
+      showToast(`Failed to save user: ${err.message}`, 'alert-circle');
       throw err;
     }
   };
@@ -455,7 +456,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     try {
       await deleteUserAccountApi(targetUser.id, targetUser.email, currentUser?.email || MASTER_ADMIN_EMAIL);
-      await refreshUsersList();
+      await Promise.all([refreshUsersList(), refreshCatalogAndMakers(false)]);
       showToast(`Permanently deleted user account ${targetUser.email}.`, 'trash-2');
     } catch (err: any) {
       console.error('User deletion error:', err);
@@ -1039,21 +1040,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     }
     const targetMakerId = newProd.makerId !== undefined ? newProd.makerId : '';
-    const savedProducts = await upsertProductInSupabase(newProd, targetMakerId);
-    if (savedProducts && savedProducts.length > 0) {
-      const savedProd = savedProducts[0];
-      setProducts((prev) => {
-        const next = [savedProd, ...prev.filter((p) => p.id !== savedProd.id && p.id !== newProd.id && p.title !== newProd.title)];
-        try {
-          localStorage.setItem(LOCAL_STORAGE_PRODUCTS_KEY, JSON.stringify(next));
-        } catch {}
-        return next;
-      });
-      showToast(`Published "${savedProd.title}" live!`, 'sparkles');
-      refreshCatalogAndMakers(false).catch(() => {});
-      return true;
-    } else {
+    try {
+      const savedProducts = await upsertProductInSupabase(newProd, targetMakerId);
+      if (savedProducts && savedProducts.length > 0) {
+        const savedProd = savedProducts[0];
+        setProducts((prev) => {
+          const next = [savedProd, ...prev.filter((p) => p.id !== savedProd.id && p.id !== newProd.id && p.title !== newProd.title)];
+          try {
+            localStorage.setItem(LOCAL_STORAGE_PRODUCTS_KEY, JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+        showToast(`Published "${savedProd.title}" live!`, 'sparkles');
+        refreshCatalogAndMakers(false).catch(() => {});
+        return true;
+      }
       showToast('Failed to save product to database. Please try again.', 'shield-alert');
+      return false;
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save product to database.', 'shield-alert');
       return false;
     }
   };

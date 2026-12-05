@@ -14,11 +14,16 @@ import {
   AlertCircle,
   CheckSquare,
   Square,
+  Plus,
+  Trash2,
+  AlertTriangle,
 } from 'lucide-react';
 import type { Product } from '../../types';
 import {
   AdminMakerFullItem,
   assignMakerProductsApi,
+  createAdminMakerApi,
+  deleteAdminMakerApi,
   fetchAdminAllProducts,
   fetchAdminMakersFull,
   updateAdminMaker,
@@ -30,6 +35,7 @@ interface MakerManagementSectionProps {
   currencySymbol?: string;
   onUpdateGlobalCommission: (percent: number) => Promise<void>;
   onRefreshAll: () => Promise<void>;
+  onRefreshUsers?: () => Promise<any>;
   showToast: (message: string, icon?: string) => void;
 }
 
@@ -38,6 +44,7 @@ export const MakerManagementSection: React.FC<MakerManagementSectionProps> = ({
   currencySymbol = '₹',
   onUpdateGlobalCommission,
   onRefreshAll,
+  onRefreshUsers,
   showToast,
 }) => {
   const [makers, setMakers] = useState<AdminMakerFullItem[]>([]);
@@ -73,6 +80,26 @@ export const MakerManagementSection: React.FC<MakerManagementSectionProps> = ({
   const [selectedProdUuids, setSelectedProdUuids] = useState<string[]>([]);
   const [assignSearch, setAssignSearch] = useState('');
   const [assigning, setAssigning] = useState(false);
+
+  // Add Maker modal
+  const [creatingMakerOpen, setCreatingMakerOpen] = useState(false);
+  const [newMakerDraft, setNewMakerDraft] = useState({
+    name: '',
+    email: '',
+    school: 'Independent Craft Studio',
+    craftSpecialty: 'Handmade Crafts',
+    phone: '',
+    payoutUpi: '',
+    bio: '',
+    commissionPercent: '',
+    isActive: true,
+    hidePhoto: false,
+  });
+  const [creatingMaker, setCreatingMaker] = useState(false);
+
+  // Delete Maker modal
+  const [deletingMaker, setDeletingMaker] = useState<AdminMakerFullItem | null>(null);
+  const [isDeletingMaker, setIsDeletingMaker] = useState(false);
 
   useEffect(() => {
     setSplitInput(makerEarningPercent);
@@ -155,11 +182,74 @@ export const MakerManagementSection: React.FC<MakerManagementSectionProps> = ({
       showToast(`Saved maker profile for ${makerDraft.name} & synced products.`, 'check-circle');
       setEditingMaker(null);
       setMakerDraft(null);
-      await Promise.all([loadData(), onRefreshAll()]);
+      await Promise.all([loadData(), onRefreshAll(), onRefreshUsers?.()]);
     } catch (err: any) {
       showToast(err.message || 'Failed to update maker profile.', 'alert-circle');
     } finally {
       setSavingMaker(false);
+    }
+  };
+
+  const handleCreateMaker = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newMakerDraft.name.trim() || !newMakerDraft.email.trim()) {
+      showToast('Maker name and email address are required.', 'alert-circle');
+      return;
+    }
+    setCreatingMaker(true);
+    try {
+      await createAdminMakerApi({
+        name: newMakerDraft.name.trim(),
+        email: newMakerDraft.email.trim().toLowerCase(),
+        school: newMakerDraft.school.trim() || 'Independent Craft Studio',
+        craftSpecialty: newMakerDraft.craftSpecialty.trim() || 'Handmade Crafts',
+        phone: newMakerDraft.phone.trim(),
+        payoutUpi: newMakerDraft.payoutUpi.trim(),
+        bio: newMakerDraft.bio.trim(),
+        commissionPercent:
+          newMakerDraft.commissionPercent.trim() === ''
+            ? null
+            : Math.min(95, Math.max(10, Number(newMakerDraft.commissionPercent))),
+        isActive: newMakerDraft.isActive,
+        hidePhoto: newMakerDraft.hidePhoto,
+      });
+      showToast(`Added Maker "${newMakerDraft.name.trim()}" to Supabase!`, 'check-circle');
+      setCreatingMakerOpen(false);
+      setNewMakerDraft({
+        name: '',
+        email: '',
+        school: 'Independent Craft Studio',
+        craftSpecialty: 'Handmade Crafts',
+        phone: '',
+        payoutUpi: '',
+        bio: '',
+        commissionPercent: '',
+        isActive: true,
+        hidePhoto: false,
+      });
+      await Promise.all([loadData(), onRefreshAll(), onRefreshUsers?.()]);
+    } catch (err: any) {
+      showToast(err.message || 'Failed to create maker.', 'alert-circle');
+    } finally {
+      setCreatingMaker(false);
+    }
+  };
+
+  const handleConfirmDeleteMaker = async () => {
+    if (!deletingMaker) return;
+    setIsDeletingMaker(true);
+    try {
+      await deleteAdminMakerApi({
+        makerId: deletingMaker.id,
+        email: deletingMaker.email,
+      });
+      showToast(`Permanently deleted Maker "${deletingMaker.name}" from Supabase.`, 'trash-2');
+      setDeletingMaker(null);
+      await Promise.all([loadData(), onRefreshAll(), onRefreshUsers?.()]);
+    } catch (err: any) {
+      showToast(err.message || 'Failed to delete maker.', 'alert-circle');
+    } finally {
+      setIsDeletingMaker(false);
     }
   };
 
@@ -279,7 +369,7 @@ export const MakerManagementSection: React.FC<MakerManagementSectionProps> = ({
               Edit studio branding, toggle photo privacy, set per-maker commission rates, and reassign catalog products.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -287,7 +377,7 @@ export const MakerManagementSection: React.FC<MakerManagementSectionProps> = ({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search maker, studio, craft..."
-                className="pl-9 pr-3 py-2 rounded-xl bg-[#FAF9F6] border border-[#e7e0d8] text-xs w-56 focus:outline-hidden focus:border-[#C85A32]"
+                className="pl-9 pr-3 py-2 rounded-xl bg-[#FAF9F6] border border-[#e7e0d8] text-xs w-52 focus:outline-hidden focus:border-[#C85A32]"
               />
             </div>
             <button
@@ -295,8 +385,17 @@ export const MakerManagementSection: React.FC<MakerManagementSectionProps> = ({
               onClick={loadData}
               disabled={loading}
               className="p-2 rounded-xl border border-[#e7e0d8] hover:bg-[#FAF9F6] text-slate-600 cursor-pointer"
+              title="Refresh makers from Supabase"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreatingMakerOpen(true)}
+              className="px-4 py-2 rounded-xl bg-[#C85A32] hover:bg-[#b04a25] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add New Maker</span>
             </button>
           </div>
         </div>
@@ -399,6 +498,16 @@ export const MakerManagementSection: React.FC<MakerManagementSectionProps> = ({
                     <Package className="w-3.5 h-3.5" />
                     <span>Assign Products</span>
                   </button>
+                  {m.role === 'maker' && (
+                    <button
+                      type="button"
+                      onClick={() => setDeletingMaker(m)}
+                      className="p-2 rounded-xl border border-rose-200 hover:bg-rose-50 text-rose-600 cursor-pointer"
+                      title={`Delete maker ${m.name}`}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -682,6 +791,192 @@ export const MakerManagementSection: React.FC<MakerManagementSectionProps> = ({
                   {assigning ? 'Assigning...' : 'Confirm Assignment'}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add New Maker Modal */}
+      {creatingMakerOpen && (
+        <div
+          className="fixed inset-0 z-[85] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !creatingMaker) setCreatingMakerOpen(false);
+          }}
+        >
+          <form
+            onSubmit={handleCreateMaker}
+            className="bg-white rounded-3xl max-w-xl w-full p-6 sm:p-8 space-y-4 shadow-2xl border border-[#e7e0d8] max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-[#e7e0d8] pb-3">
+              <div>
+                <span className="text-[10px] font-black uppercase text-[#C85A32]">Register Artisan Studio</span>
+                <h3 className="text-lg font-black text-[#1E293B]">Add New Maker to Supabase</h3>
+              </div>
+              <button
+                type="button"
+                disabled={creatingMaker}
+                onClick={() => setCreatingMakerOpen(false)}
+                className="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Maker Display Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={newMakerDraft.name}
+                  onChange={(e) => setNewMakerDraft({ ...newMakerDraft, name: e.target.value })}
+                  placeholder="e.g. Riya Sharma"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Maker Email Address *</label>
+                <input
+                  type="email"
+                  required
+                  value={newMakerDraft.email}
+                  onChange={(e) => setNewMakerDraft({ ...newMakerDraft, email: e.target.value })}
+                  placeholder="maker@gmail.com"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Studio / Craft Hub</label>
+                <input
+                  type="text"
+                  value={newMakerDraft.school}
+                  onChange={(e) => setNewMakerDraft({ ...newMakerDraft, school: e.target.value })}
+                  placeholder="Independent Craft Studio"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Craft Specialty</label>
+                <input
+                  type="text"
+                  value={newMakerDraft.craftSpecialty}
+                  onChange={(e) => setNewMakerDraft({ ...newMakerDraft, craftSpecialty: e.target.value })}
+                  placeholder="e.g. Crochet, Clay Crafts"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Phone (Optional)</label>
+                <input
+                  type="text"
+                  value={newMakerDraft.phone}
+                  onChange={(e) => setNewMakerDraft({ ...newMakerDraft, phone: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Payout UPI (Optional)</label>
+                <input
+                  type="text"
+                  value={newMakerDraft.payoutUpi}
+                  onChange={(e) => setNewMakerDraft({ ...newMakerDraft, payoutUpi: e.target.value })}
+                  placeholder="name@upi"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="text-xs">
+              <label className="block font-bold text-slate-700 mb-1">Studio Bio (Optional)</label>
+              <textarea
+                rows={2}
+                value={newMakerDraft.bio}
+                onChange={(e) => setNewMakerDraft({ ...newMakerDraft, bio: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <label className="flex items-center gap-2 p-3 rounded-xl bg-[#FAF9F6] border border-[#e7e0d8] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newMakerDraft.isActive}
+                  onChange={(e) => setNewMakerDraft({ ...newMakerDraft, isActive: e.target.checked })}
+                  className="accent-emerald-600"
+                />
+                <span className="font-bold text-slate-800">Active &amp; Approved Immediately</span>
+              </label>
+              <label className="flex items-center gap-2 p-3 rounded-xl bg-[#FAF9F6] border border-[#e7e0d8] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newMakerDraft.hidePhoto}
+                  onChange={(e) => setNewMakerDraft({ ...newMakerDraft, hidePhoto: e.target.checked })}
+                  className="accent-[#C85A32]"
+                />
+                <span className="font-bold text-slate-800">Hide Personal Photo Publicly</span>
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#e7e0d8]">
+              <button
+                type="button"
+                disabled={creatingMaker}
+                onClick={() => setCreatingMakerOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creatingMaker}
+                className="px-5 py-2 rounded-xl bg-[#C85A32] hover:bg-[#b04a25] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{creatingMaker ? 'Saving Maker...' : 'Save Maker to Supabase'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delete Maker Confirmation Modal */}
+      {deletingMaker && (
+        <div
+          className="fixed inset-0 z-[85] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isDeletingMaker) setDeletingMaker(null);
+          }}
+        >
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 border border-rose-200 shadow-2xl">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-slate-900">Delete Maker Account</h3>
+                <p className="text-xs text-slate-500">
+                  Remove <strong>{deletingMaker.name}</strong> ({deletingMaker.email}) permanently from Supabase? Past orders remain archived and assigned products will be unlinked.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isDeletingMaker}
+                onClick={() => setDeletingMaker(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingMaker}
+                onClick={handleConfirmDeleteMaker}
+                className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {isDeletingMaker ? 'Deleting...' : 'Delete Maker'}
+              </button>
             </div>
           </div>
         </div>

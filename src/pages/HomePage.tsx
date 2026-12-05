@@ -43,6 +43,7 @@ export const HomePage: React.FC = () => {
     isWishlisted,
     setActiveCategory,
     currentUser,
+    usersList,
     showToast,
     categories,
     collections,
@@ -60,12 +61,15 @@ export const HomePage: React.FC = () => {
   const shippingFee = Number(websiteSettings?.shippingFee ?? 49);
   const packagingFee = Number(websiteSettings?.packagingFee ?? 30);
 
-  // Reload featured makers whenever live catalog changes (ensures maker/product reassignment syncs immediately)
+  // Reload featured makers whenever live catalog or user directory changes
   useEffect(() => {
     let active = true;
     fetchPublicMakers()
       .then((list) => {
-        if (active) setFeaturedMakers(list.filter((m) => m.productsCount > 0).slice(0, 3));
+        if (!active) return;
+        const approved = list.filter((m) => m.isApproved !== false);
+        const withProducts = approved.filter((m) => m.productsCount > 0);
+        setFeaturedMakers((withProducts.length > 0 ? withProducts : approved).slice(0, 3));
       })
       .catch(() => {});
 
@@ -80,7 +84,7 @@ export const HomePage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [products]);
+  }, [products, usersList]);
 
   const handleOpenMaker = () => {
     if (!currentUser) {

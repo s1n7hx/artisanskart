@@ -296,6 +296,7 @@ export async function authorizeNewEmail(payload: {
   email: string;
   name?: string;
   role: UserRole;
+  status?: UserStatus;
   school?: string;
   authorized_by?: string;
 }) {
@@ -320,8 +321,8 @@ export async function authorizeNewEmail(payload: {
     }),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || 'Failed to authorize email.');
+  if (!res.ok || data.success === false) {
+    throw new Error(data.error || 'Failed to save user authorization.');
   }
   return data;
 }
@@ -916,7 +917,7 @@ export async function upsertProductInSupabase(product: Product, makerId?: string
   };
 
   // 1. Try server API endpoint with service role bypass + verified Bearer session
-  let serverRejectedWithAuthOrValidation = false;
+  let serverErrorMessage = '';
   try {
     const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -937,20 +938,18 @@ export async function upsertProductInSupabase(product: Product, makerId?: string
     }
 
     if (res.status >= 400 && res.status < 500) {
-      serverRejectedWithAuthOrValidation = true;
+      serverErrorMessage = data.error || `Product save failed (${res.status})`;
       console.warn('❌ [Server Product Save Error]:', data.error, data.details, data.hint);
-      return null;
-    }
-
-    if (data.error) {
+    } else if (data.error) {
+      serverErrorMessage = data.error;
       console.warn('❌ [Server Product Save Error]:', data.error, data.details, data.hint);
     }
   } catch (err: any) {
     console.warn('Notice calling server save product endpoint:', err.message);
   }
 
-  if (serverRejectedWithAuthOrValidation) {
-    return null;
+  if (serverErrorMessage) {
+    throw new Error(serverErrorMessage);
   }
 
   // 2. Client-side SDK fallback with normalized columns (only when server is unavailable)

@@ -150,17 +150,22 @@ export async function fetchAdminAllProducts(): Promise<Product[]> {
 }
 
 export async function bulkUpdateAdminProducts(payload: {
-  action: 'publish' | 'hide' | 'assign_maker' | 'delete';
+  action: 'publish' | 'hide' | 'unpublish' | 'assign_maker' | 'delete';
   productUuids: string[];
   makerId?: string;
   makerName?: string;
   makerSchool?: string;
 }): Promise<{ success: boolean; count: number }> {
   const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
+  const normalizedAction = payload.action === 'hide' ? 'unpublish' : payload.action;
   const res = await fetch('/api/admin/products/bulk', {
     method: 'POST',
     headers,
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      ...payload,
+      action: normalizedAction,
+      uuids: payload.productUuids,
+    }),
   });
   return parseJsonOrThrow(res);
 }
@@ -289,6 +294,7 @@ export async function saveCmsPageApi(slug: string, page: Partial<CmsPageRecord>)
 // -------------------------------------------------------------
 export async function fetchAdminMakersFull(): Promise<{
   makers: AdminMakerFullItem[];
+  staffAccounts: AdminMakerFullItem[];
   globalCommissionPercent: number;
 }> {
   const headers = await getAuthHeaders();
@@ -296,8 +302,46 @@ export async function fetchAdminMakersFull(): Promise<{
   const json = await parseJsonOrThrow(res);
   return {
     makers: Array.isArray(json.makers) ? json.makers : [],
+    staffAccounts: Array.isArray(json.staffAccounts) ? json.staffAccounts : [],
     globalCommissionPercent: Number(json.globalCommissionPercent || 65),
   };
+}
+
+export async function createAdminMakerApi(payload: {
+  email: string;
+  name: string;
+  school?: string;
+  bio?: string;
+  phone?: string;
+  craftSpecialty?: string;
+  payoutUpi?: string;
+  avatarUrl?: string;
+  studioLogoUrl?: string;
+  isActive?: boolean;
+  commissionPercent?: number | null | '';
+  hidePhoto?: boolean;
+}): Promise<{ id: string; email: string; name: string; school: string }> {
+  const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
+  const res = await fetch('/api/admin/makers/create', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const json = await parseJsonOrThrow(res);
+  return json.maker;
+}
+
+export async function deleteAdminMakerApi(payload: {
+  makerId: string;
+  email?: string;
+}): Promise<void> {
+  const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
+  const res = await fetch('/api/admin/makers/delete', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  await parseJsonOrThrow(res);
 }
 
 export async function updateAdminMaker(payload: {

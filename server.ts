@@ -4134,18 +4134,18 @@ function saveMakerAppsToDisk(apps: any[]): void {
 }
 
 async function getAuthorizedEmailsFromSupabase(): Promise<any[]> {
-  // 1. Try querying public.authorized_emails table first
+  // 1. Try querying public.authorized_emails table first (authoritative even when 0 rows)
   try {
     const { data, error } = await supabaseAdmin
       .from('authorized_emails')
       .select('*')
       .order('created_at', { ascending: false });
 
-    if (!error && Array.isArray(data) && data.length > 0) {
+    if (!error && Array.isArray(data)) {
       return data.map((d: any) => ({
-        id: d.id || `auth_${d.email}`,
+        id: d.id || `auth_${String(d.email || '').toLowerCase().trim()}`,
         email: (d.email || '').toLowerCase().trim(),
-        name: d.name || d.email.split('@')[0],
+        name: d.name || (d.email ? String(d.email).split('@')[0] : 'Maker'),
         role: d.role || 'maker',
         school: d.studio_name || '',
         studio_name: d.studio_name || '',
@@ -4159,7 +4159,7 @@ async function getAuthorizedEmailsFromSupabase(): Promise<any[]> {
     console.warn('[authorized_emails Table Read Notice]:', err);
   }
 
-  // 2. Fallback to site_settings
+  // 2. Fallback to site_settings only when public.authorized_emails table is unavailable
   try {
     const { data, error } = await supabaseAdmin
       .from('site_settings')
@@ -4241,7 +4241,7 @@ async function upsertAuthorizedEmailToSupabase(record: {
     const authList = await getAuthorizedEmailsFromSupabase();
     const existingIndex = authList.findIndex((item) => (item.email || '').toLowerCase() === cleanEmail);
     const authItem = {
-      id: existingIndex >= 0 ? authList[existingIndex].id : `auth_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      id: existingIndex >= 0 ? authList[existingIndex].id : `auth_${cleanEmail}`,
       email: cleanEmail,
       name: displayName,
       role: cleanRole,
@@ -4266,30 +4266,454 @@ async function upsertAuthorizedEmailToSupabase(record: {
 }
 
 async function deleteAuthorizedEmailFromSupabase(cleanEmail: string, resolvedUserId?: string) {
+  const emailLower = String(cleanEmail || '').trim().toLowerCase();
+
   // 1. Delete from public.authorized_emails table
   try {
-    if (cleanEmail) {
+    if (emailLower) {
       await supabaseAdmin
         .from('authorized_emails')
         .delete()
-        .ilike('email', cleanEmail);
+        .ilike('email', emailLower);
     }
   } catch (err: any) {
     console.warn('[authorized_emails table delete notice]:', err.message);
   }
 
-  // 2. Clean from site_settings list
+  // 2. Directly clean BOTH site_settings.authorized_emails and local disk (do not rely on table fallback!)
   try {
-    const authList = await getAuthorizedEmailsFromSupabase();
-    const filtered = authList.filter((item) => {
-      if (resolvedUserId && item.id === resolvedUserId) return false;
-      if (cleanEmail && (item.email || '').toLowerCase() === cleanEmail) return false;
+    const existingSiteList = await readSettingKey<any[]>(supabaseAdmin, 'authorized_emails', []);
+    const tableList = await getAuthorizedEmailsFromSupabase();
+    const baseList = Array.isArray(existingSiteList) && existingSiteList.length > 0 ? existingSiteList : tableList;
+    const filtered = (Array.isArray(baseList) ? baseList : []).filter((item: any) => {
+      if (resolvedUserId && item?.id === resolvedUserId) return false;
+      if (emailLower && String(item?.email || '').trim().toLowerCase() === emailLower) return false;
       return true;
     });
     await saveAuthorizedEmailsToSupabase(filtered);
   } catch (err: any) {
     console.warn('[site_settings delete notice]:', err.message);
   }
+}
+
+async function provisionAuthAndProfileUser(params: {
+  email: string;
+  name?: string;
+  role: string;
+  status?: string;
+  school?: string;
+  bio?: string;
+  phone?: string;
+  craftSpecialty?: string;
+  payoutUpi?: string;
+  avatarUrl?: string;
+  studioLogoUrl?: string;
+  hidePhoto?: boolean;
+  isActive?: boolean;
+  commissionPercent?: number | null;
+  authorizedBy?: string;
+}): Promise<{ id: string; email: string; profile: any; createdAuthUser: boolean }> {
+  const cleanEmail = String(params.email || '').trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw new Error('Valid email address is required.');
+  }
+
+  const isTargetPrimaryMaster = cleanEmail === 'ssumollah@gmail.com';
+  const cleanRole = isTargetPrimaryMaster ? 'master_admin' : String(params.role || 'maker').trim().toLowerCase();
+  const cleanStatus = isTargetPrimaryMaster ? 'approved' : String(params.status || 'approved').trim().toLowerCase();
+  const cleanIsActive = isTargetPrimaryMaster ? true : (params.isActive !== undefined ? Boolean(params.isActive) : cleanStatus === 'approved');
+  const displayName = String(params.name || cleanEmail.split('@')[0]).trim();
+  const cleanStudio = String(
+    params.school || (cleanRole === 'admin' || cleanRole === 'master_admin' ? 'ArtisansKart Platform Headquarters' : 'Independent Craft Studio')
+  ).trim();
+  const now = new Date().toISOString();
+
+  // 1. Keep authorized_emails synchronized
+  if (['maker', 'admin', 'master_admin'].includes(cleanRole) && cleanStatus === 'approved' && cleanIsActive) {
+    await upsertAuthorizedEmailToSupabase({
+      email: cleanEmail,
+      role: cleanRole,
+      studio_name: cleanStudio,
+      name: displayName,
+      authorized_by: params.authorizedBy || 'ssumollah@gmail.com',
+    });
+  } else if (cleanRole === 'customer') {
+    await deleteAuthorizedEmailFromSupabase(cleanEmail);
+  }
+
+  // 2. Resolve or create Supabase Auth user (auth.users) so profile has a real FK UUID
+  let resolvedId = '';
+  let createdAuthUser = false;
+
+  const { data: existingProfile } = await supabaseAdmin
+    .from('profiles')
+    .select('*')
+    .ilike('email', cleanEmail)
+    .maybeSingle();
+
+  if (existingProfile?.id) {
+    resolvedId = String(existingProfile.id);
+  }
+
+  if (!resolvedId) {
+    try {
+      const { data: usersData } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+      const foundAuth = usersData?.users?.find((u) => String(u.email || '').trim().toLowerCase() === cleanEmail);
+      if (foundAuth?.id) {
+        resolvedId = String(foundAuth.id);
+      }
+    } catch {}
+  }
+
+  if (!resolvedId) {
+    const { data: createdAuth, error: createErr } = await supabaseAdmin.auth.admin.createUser({
+      email: cleanEmail,
+      email_confirm: true,
+      user_metadata: {
+        full_name: displayName,
+        name: displayName,
+        role: cleanRole,
+        status: cleanStatus,
+        is_active: cleanIsActive,
+        school: cleanStudio,
+      },
+    });
+    if (createErr) {
+      // Retry lookup in case of race or existing user
+      try {
+        const { data: usersData } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+        const foundAuth = usersData?.users?.find((u) => String(u.email || '').trim().toLowerCase() === cleanEmail);
+        if (foundAuth?.id) resolvedId = String(foundAuth.id);
+      } catch {}
+      if (!resolvedId) {
+        throw new Error(`Failed creating Supabase user account: ${createErr.message}`);
+      }
+    } else if (createdAuth?.user?.id) {
+      resolvedId = String(createdAuth.user.id);
+      createdAuthUser = true;
+    }
+  } else {
+    try {
+      await supabaseAdmin.auth.admin.updateUserById(resolvedId, {
+        user_metadata: {
+          full_name: displayName,
+          name: displayName,
+          role: cleanRole,
+          status: cleanStatus,
+          is_active: cleanIsActive,
+          school: cleanStudio,
+        },
+      });
+    } catch {}
+  }
+
+  if (!isValidUuid(resolvedId)) {
+    throw new Error('Could not resolve a valid Supabase user UUID for this account.');
+  }
+
+  // 3. Upsert authoritative row in public.profiles
+  const coreProfilePayload: any = {
+    id: resolvedId,
+    email: cleanEmail,
+    full_name: displayName,
+    role: cleanRole,
+    school: cleanStudio,
+    updated_at: now,
+    ...(existingProfile ? {} : { created_at: now }),
+  };
+  if (params.bio !== undefined) coreProfilePayload.bio = String(params.bio).trim();
+  if (params.avatarUrl !== undefined) coreProfilePayload.avatar_url = String(params.avatarUrl).trim();
+  if (params.payoutUpi !== undefined) coreProfilePayload.payout_upi = String(params.payoutUpi).trim();
+
+  const extendedProfilePayload: any = {
+    ...coreProfilePayload,
+    status: cleanStatus,
+    is_active: cleanIsActive,
+    ...(params.studioLogoUrl !== undefined ? { studio_logo_url: String(params.studioLogoUrl).trim() } : {}),
+    ...(params.phone !== undefined ? { phone: String(params.phone).trim() } : {}),
+    ...(params.craftSpecialty !== undefined ? { craft_specialty: String(params.craftSpecialty).trim() } : {}),
+    ...(params.hidePhoto !== undefined ? { hide_photo: Boolean(params.hidePhoto) } : {}),
+    ...(params.commissionPercent !== undefined
+      ? { commission_percent: params.commissionPercent === null ? null : Number(params.commissionPercent) }
+      : {}),
+  };
+
+  let { data: upsertedProfile, error: profErr } = await supabaseAdmin
+    .from('profiles')
+    .upsert(extendedProfilePayload, { onConflict: 'id' })
+    .select('*')
+    .single();
+
+  if (profErr && (isMissingRelationError(profErr) || profErr.code === '22P02')) {
+    const fallbackRole = profErr.code === '22P02' && cleanRole === 'master_admin' ? 'admin' : cleanRole;
+    ({ data: upsertedProfile, error: profErr } = await supabaseAdmin
+      .from('profiles')
+      .upsert({ ...coreProfilePayload, role: fallbackRole }, { onConflict: 'id' })
+      .select('*')
+      .single());
+  }
+
+  if (profErr || !upsertedProfile) {
+    throw new Error(`Failed saving profile in Supabase: ${profErr?.message || 'No profile row returned.'}`);
+  }
+
+  // 4. Mirror extended maker metadata into site_settings for pre-migration safety
+  if (
+    params.studioLogoUrl !== undefined ||
+    params.phone !== undefined ||
+    params.craftSpecialty !== undefined ||
+    params.hidePhoto !== undefined ||
+    params.isActive !== undefined ||
+    params.commissionPercent !== undefined
+  ) {
+    try {
+      const makerExtMap = await readSettingKey<Record<string, any>>(supabaseAdmin, 'maker_profiles_ext_v1', {});
+      makerExtMap[resolvedId] = {
+        ...(makerExtMap[resolvedId] || {}),
+        ...(params.studioLogoUrl !== undefined ? { studioLogoUrl: String(params.studioLogoUrl).trim() } : {}),
+        ...(params.phone !== undefined ? { phone: String(params.phone).trim() } : {}),
+        ...(params.craftSpecialty !== undefined ? { craftSpecialty: String(params.craftSpecialty).trim() } : {}),
+        isActive: cleanIsActive,
+        ...(params.hidePhoto !== undefined ? { hidePhoto: Boolean(params.hidePhoto) } : {}),
+        ...(params.commissionPercent !== undefined
+          ? { commissionPercent: params.commissionPercent === null ? null : Number(params.commissionPercent) }
+          : {}),
+        updatedAt: now,
+      };
+      await writeSettingKey(supabaseAdmin, 'maker_profiles_ext_v1', makerExtMap);
+    } catch {}
+  }
+
+  if (typeof params.hidePhoto === 'boolean') {
+    try {
+      const privacyMap = await loadMakerPrivacyMap();
+      const slug = toUrlSlug(displayName);
+      const pref: MakerPrivacyPref = { hidePhoto: Boolean(params.hidePhoto), updatedAt: now };
+      privacyMap[`id:${resolvedId}`] = pref;
+      if (slug) privacyMap[`slug:${slug}`] = pref;
+      await saveMakerPrivacyMap(privacyMap);
+    } catch {}
+  }
+
+  return { id: resolvedId, email: cleanEmail, profile: upsertedProfile, createdAuthUser };
+}
+
+async function deleteUserOrMakerRecord(params: {
+  userId?: string;
+  email?: string;
+  makersOnly?: boolean;
+}) {
+  const effectiveUserId = String(params.userId || '').trim();
+  let cleanEmail = String(params.email || '').trim().toLowerCase();
+
+  if (!cleanEmail && effectiveUserId.startsWith('auth_') && effectiveUserId.includes('@')) {
+    cleanEmail = effectiveUserId.slice(5).trim().toLowerCase();
+  }
+
+  if (cleanEmail === 'ssumollah@gmail.com') {
+    throw new Error('Cannot delete the primary Master Admin account.');
+  }
+
+  let resolvedUserId = isValidUuid(effectiveUserId) ? effectiveUserId : '';
+  let targetProfile: any = null;
+
+  if (resolvedUserId) {
+    const { data } = await supabaseAdmin.from('profiles').select('*').eq('id', resolvedUserId).maybeSingle();
+    if (data) {
+      targetProfile = data;
+      if (!cleanEmail && data.email) cleanEmail = String(data.email).trim().toLowerCase();
+    }
+  }
+  if (!targetProfile && cleanEmail) {
+    const { data } = await supabaseAdmin.from('profiles').select('*').ilike('email', cleanEmail).maybeSingle();
+    if (data) {
+      targetProfile = data;
+      if (!resolvedUserId && data.id) resolvedUserId = String(data.id);
+    }
+  }
+
+  let matchedAuthName = '';
+  if (effectiveUserId || cleanEmail) {
+    try {
+      const authList = await getAuthorizedEmailsFromSupabase();
+      const matchedAuth = authList.find(
+        (item) =>
+          (effectiveUserId && item.id === effectiveUserId) ||
+          (cleanEmail && String(item.email || '').trim().toLowerCase() === cleanEmail) ||
+          (effectiveUserId && String(item.email || '').trim().toLowerCase() === effectiveUserId.toLowerCase())
+      );
+      if (!cleanEmail && matchedAuth?.email) cleanEmail = String(matchedAuth.email).trim().toLowerCase();
+      if (matchedAuth?.name) matchedAuthName = String(matchedAuth.name).trim();
+    } catch {}
+  }
+
+  if (cleanEmail === 'ssumollah@gmail.com') {
+    throw new Error('Cannot delete the primary Master Admin account.');
+  }
+
+  const targetRole = String(targetProfile?.role || '').trim().toLowerCase();
+  if (targetRole === 'master_admin') {
+    throw new Error('Master Admin accounts cannot be deleted directly. Demote only if another Master Admin exists.');
+  }
+  if (params.makersOnly && targetProfile && !['maker', 'customer'].includes(targetRole)) {
+    throw new Error('Only Maker accounts can be removed from the Makers directory.');
+  }
+
+  if (!cleanEmail && !resolvedUserId) {
+    throw new Error('Target user ID or email is required for deletion.');
+  }
+
+  const deletedName = String(targetProfile?.full_name || matchedAuthName || '').trim();
+  const now = new Date().toISOString();
+
+  // 1. Delete from public.authorized_emails, site_settings, and local disk
+  await deleteAuthorizedEmailFromSupabase(cleanEmail, effectiveUserId || resolvedUserId);
+
+  // 2. Clean up site_settings caches referencing this user/maker
+  try {
+    if (resolvedUserId) {
+      const extMap = await readSettingKey<Record<string, any>>(supabaseAdmin, 'maker_profiles_ext_v1', {});
+      if (extMap[resolvedUserId]) {
+        delete extMap[resolvedUserId];
+        await writeSettingKey(supabaseAdmin, 'maker_profiles_ext_v1', extMap);
+      }
+    }
+  } catch {}
+
+  try {
+    const privacyMap = await loadMakerPrivacyMap();
+    let changed = false;
+    if (resolvedUserId && privacyMap[`id:${resolvedUserId}`]) {
+      delete privacyMap[`id:${resolvedUserId}`];
+      changed = true;
+    }
+    const deletedSlug = deletedName ? toUrlSlug(deletedName) : '';
+    if (deletedSlug && privacyMap[`slug:${deletedSlug}`]) {
+      delete privacyMap[`slug:${deletedSlug}`];
+      changed = true;
+    }
+    if (changed) await saveMakerPrivacyMap(privacyMap);
+  } catch {}
+
+  try {
+    const permsMap = await readSettingKey<Record<string, any>>(supabaseAdmin, 'admin_permissions_v1', {});
+    let changed = false;
+    if (resolvedUserId && permsMap[resolvedUserId]) {
+      delete permsMap[resolvedUserId];
+      changed = true;
+    }
+    if (cleanEmail && permsMap[cleanEmail]) {
+      delete permsMap[cleanEmail];
+      changed = true;
+    }
+    if (changed) await writeSettingKey(supabaseAdmin, 'admin_permissions_v1', permsMap);
+  } catch {}
+
+  // 3. Unlink any products owned by the deleted maker so stale maker names/IDs do not remain on storefronts
+  try {
+    if (resolvedUserId) {
+      await supabaseAdmin
+        .from('products')
+        .update({
+          maker_id: null,
+          maker_name: 'ArtisansKart Studio',
+          maker_school: 'Independent Craft Studio',
+          updated_at: now,
+        })
+        .eq('maker_id', resolvedUserId);
+    }
+    if (deletedName) {
+      const { data: sameNameActive } = await supabaseAdmin
+        .from('profiles')
+        .select('id')
+        .neq('id', resolvedUserId || '00000000-0000-0000-0000-000000000000')
+        .ilike('full_name', deletedName)
+        .eq('role', 'maker')
+        .limit(1);
+      if (!sameNameActive || sameNameActive.length === 0) {
+        await supabaseAdmin
+          .from('products')
+          .update({
+            maker_id: null,
+            maker_name: 'ArtisansKart Studio',
+            maker_school: 'Independent Craft Studio',
+            updated_at: now,
+          })
+          .is('maker_id', null)
+          .ilike('maker_name', deletedName);
+      }
+    }
+  } catch (err: any) {
+    console.warn('[Delete Maker Products Unlink Notice]:', err.message);
+  }
+
+  // 4. Clean up customer_addresses and maker_applications
+  try {
+    if (resolvedUserId && cleanEmail) {
+      await supabaseAdmin.from('customer_addresses').delete().or(`user_id.eq.${resolvedUserId},customer_email.ilike.${cleanEmail}`);
+    } else if (resolvedUserId) {
+      await supabaseAdmin.from('customer_addresses').delete().eq('user_id', resolvedUserId);
+    } else if (cleanEmail) {
+      await supabaseAdmin.from('customer_addresses').delete().ilike('customer_email', cleanEmail);
+    }
+  } catch {}
+
+  try {
+    if (resolvedUserId && cleanEmail) {
+      await supabaseAdmin.from('maker_applications').delete().or(`user_id.eq.${resolvedUserId},applicant_email.ilike.${cleanEmail}`);
+    } else if (resolvedUserId) {
+      await supabaseAdmin.from('maker_applications').delete().eq('user_id', resolvedUserId);
+    } else if (cleanEmail) {
+      await supabaseAdmin.from('maker_applications').delete().ilike('applicant_email', cleanEmail);
+    }
+  } catch {}
+
+  // 5. Permanently delete from public.profiles
+  if (resolvedUserId) {
+    const { error: delProfByIdErr } = await supabaseAdmin.from('profiles').delete().eq('id', resolvedUserId);
+    if (delProfByIdErr) {
+      throw new Error(`Failed deleting profile from Supabase: ${delProfByIdErr.message}`);
+    }
+  }
+  if (cleanEmail) {
+    const { error: delProfByEmailErr } = await supabaseAdmin.from('profiles').delete().ilike('email', cleanEmail);
+    if (delProfByEmailErr) {
+      throw new Error(`Failed deleting profile by email from Supabase: ${delProfByEmailErr.message}`);
+    }
+  }
+
+  // 6. Permanently delete user from Supabase auth.users
+  let authUserDeleted = false;
+  if (resolvedUserId) {
+    try {
+      const { error: authDeleteErr } = await withTimeout(
+        supabaseAdmin.auth.admin.deleteUser(resolvedUserId),
+        8000,
+        'deleteAuthUser'
+      );
+      if (!authDeleteErr) authUserDeleted = true;
+    } catch {}
+  }
+
+  if (!authUserDeleted && cleanEmail) {
+    try {
+      const { data: usersData } = await withTimeout(supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1000 }), 8000, 'listAuthUsers');
+      const foundAuthUser = usersData?.users?.find(
+        (u) => String(u.email || '').trim().toLowerCase() === cleanEmail
+      );
+      if (foundAuthUser?.id) {
+        const { error: authDel2 } = await withTimeout(supabaseAdmin.auth.admin.deleteUser(foundAuthUser.id), 8000, 'deleteAuthUserByEmail');
+        if (!authDel2) authUserDeleted = true;
+      }
+    } catch {}
+  }
+
+  return {
+    email: cleanEmail,
+    userId: resolvedUserId || effectiveUserId,
+    deletedName,
+    authUserDeleted,
+  };
 }
 
 // -------------------------------------------------------------
@@ -5233,12 +5657,12 @@ app.post(
   ],
   async (req: Request, res: Response) => {
     try {
-      // 1. Verify Master Admin identity strictly (ssumollah@gmail.com)
-      const verification = await verifyMasterAdmin(req);
-      if (!verification.authorized) {
-        return res.status(403).json({
+      requireSupabaseAdmin();
+      const access = await verifyAdminAccess(req, 'permissions', { masterOnly: true });
+      if (!access.authorized) {
+        return res.status(access.statusCode).json({
           success: false,
-          error: 'Unauthorized: Action strictly restricted to Master Admin (ssumollah@gmail.com).',
+          error: access.error || 'Unauthorized: Action restricted to Master Admin.',
         });
       }
 
@@ -5249,6 +5673,7 @@ app.post(
         id,
         email,
         role,
+        status,
         school,
         studio_name,
         name,
@@ -5264,220 +5689,102 @@ app.post(
         reqPath.includes('deauthorize') ||
         reqPath.includes('remove');
 
-      // -----------------------------------------------------------
-      // ACTION: DELETE USER ACCOUNT (auth.users + profiles + authorized_emails)
-      // -----------------------------------------------------------
+      // ACTION: DELETE USER ACCOUNT (auth.users + profiles + authorized_emails + products unlink)
       if (isDeleteAction) {
-        const effectiveUserId = String(userId || targetUserId || id || '').trim();
-        let cleanEmail = String(email || '').trim().toLowerCase();
+        const result = await deleteUserOrMakerRecord({
+          userId: userId || targetUserId || id,
+          email,
+          makersOnly: false,
+        });
 
-        // Protection 1: Prevent deleting ssumollah@gmail.com
-        if (cleanEmail === 'ssumollah@gmail.com') {
-          return res.status(400).json({ success: false, error: 'Cannot delete the Master Admin account.' });
-        }
-
-        // Protection 2: Resolve user ID and email from database if missing
-        let resolvedUserId = effectiveUserId;
-        if (resolvedUserId && !cleanEmail) {
-          const { data: found } = await supabaseAdmin
-            .from('profiles')
-            .select('id, email')
-            .eq('id', resolvedUserId)
-            .maybeSingle();
-          if (found?.email) {
-            cleanEmail = (found.email || '').trim().toLowerCase();
-          }
-        } else if (!resolvedUserId && cleanEmail) {
-          const { data: found } = await supabaseAdmin
-            .from('profiles')
-            .select('id, email')
-            .ilike('email', cleanEmail)
-            .maybeSingle();
-          if (found?.id) {
-            resolvedUserId = found.id;
-          }
-        }
-
-        if (!cleanEmail && resolvedUserId) {
-          try {
-            const authList = await getAuthorizedEmailsFromSupabase();
-            const matchedAuth = authList.find((item) => item.id === resolvedUserId || item.email === resolvedUserId);
-            if (matchedAuth?.email) {
-              cleanEmail = String(matchedAuth.email).trim().toLowerCase();
-            }
-          } catch (e) {}
-        }
-
-        if (cleanEmail === 'ssumollah@gmail.com') {
-          return res.status(400).json({ success: false, error: 'Cannot delete the Master Admin account.' });
-        }
-
-        if (!cleanEmail && !resolvedUserId) {
-          return res.status(400).json({
-            success: false,
-            error: 'Target user ID or email is required for account deletion.',
-          });
-        }
-
-        console.log(`[USER DELETION START] userId: ${resolvedUserId}, email: ${cleanEmail}`);
-
-        // 1. Delete from public.authorized_emails and site_settings
-        await deleteAuthorizedEmailFromSupabase(cleanEmail, resolvedUserId);
-
-        // 2. Clean up customer_addresses
-        try {
-          if (resolvedUserId && cleanEmail) {
-            await supabaseAdmin.from('customer_addresses').delete().or(`user_id.eq.${resolvedUserId},customer_email.ilike.${cleanEmail}`);
-          } else if (resolvedUserId) {
-            await supabaseAdmin.from('customer_addresses').delete().eq('user_id', resolvedUserId);
-          } else if (cleanEmail) {
-            await supabaseAdmin.from('customer_addresses').delete().ilike('customer_email', cleanEmail);
-          }
-        } catch (err: any) {
-          console.warn('[Delete User Notice]: customer_addresses clean-up:', err.message);
-        }
-
-        // 3. Clean up maker_applications
-        try {
-          if (resolvedUserId && cleanEmail) {
-            await supabaseAdmin.from('maker_applications').delete().or(`user_id.eq.${resolvedUserId},applicant_email.ilike.${cleanEmail}`);
-          } else if (resolvedUserId) {
-            await supabaseAdmin.from('maker_applications').delete().eq('user_id', resolvedUserId);
-          } else if (cleanEmail) {
-            await supabaseAdmin.from('maker_applications').delete().ilike('applicant_email', cleanEmail);
-          }
-        } catch (err: any) {
-          console.warn('[Delete User Notice]: maker_applications clean-up:', err.message);
-        }
-
-        // 4. Permanently delete from public.profiles
-        try {
-          if (resolvedUserId) {
-            await supabaseAdmin.from('profiles').delete().eq('id', resolvedUserId);
-          }
-          if (cleanEmail) {
-            await supabaseAdmin.from('profiles').delete().ilike('email', cleanEmail);
-          }
-        } catch (err: any) {
-          console.warn('[Delete User Warning]: Failed deleting profile from Supabase:', err.message);
-        }
-
-        // 5. Permanently delete user from Supabase auth.users using Service Role Client
-        let authUserDeleted = false;
-        if (resolvedUserId && resolvedUserId.includes('-')) {
-          try {
-            const { error: authDeleteErr } = await withTimeout(
-              supabaseAdmin.auth.admin.deleteUser(resolvedUserId),
-              8000,
-              'deleteAuthUser'
-            );
-            if (!authDeleteErr) {
-              authUserDeleted = true;
-              console.log(`🔐 [Supabase Auth User Deleted] User ID: ${resolvedUserId}`);
-            } else {
-              console.warn('[Delete User Auth Notice]:', authDeleteErr.message);
-            }
-          } catch (authErr: any) {
-            console.warn('[Delete User Auth Exception]:', authErr.message);
-          }
-        }
-
-        if (!authUserDeleted && cleanEmail) {
-          try {
-            const { data: usersData } = await withTimeout(supabaseAdmin.auth.admin.listUsers(), 8000, 'listAuthUsers');
-            const foundAuthUser = usersData?.users?.find(
-              (u) => (u.email || '').toLowerCase() === cleanEmail
-            );
-            if (foundAuthUser?.id) {
-              await withTimeout(supabaseAdmin.auth.admin.deleteUser(foundAuthUser.id), 8000, 'deleteAuthUserByEmail');
-              authUserDeleted = true;
-              console.log(`🔐 [Supabase Auth User Deleted by Email Match] User ID: ${foundAuthUser.id}`);
-            }
-          } catch (e) {}
-        }
-
-        console.log(`[USER DELETION COMPLETE] ${cleanEmail || resolvedUserId}`);
+        await recordAdminAuditLog(supabaseAdmin, {
+          actorId: access.user?.id,
+          actorEmail: access.email,
+          actorRole: access.role,
+          targetUserId: result.userId || result.email,
+          operationType: 'user_delete',
+          action: 'admin.user_delete',
+          entityType: 'user',
+          entityId: result.userId || result.email,
+          summary: `Deleted account ${result.email || result.userId} and unlinked stale product ownership`,
+        });
 
         return res.json({
           success: true,
-          message: `User account ${cleanEmail || resolvedUserId} permanently deleted from database and authentication system.`,
-          email: cleanEmail,
-          userId: resolvedUserId,
-          authUserDeleted,
+          message: `User account ${result.email || result.userId} permanently deleted from Supabase.`,
+          email: result.email,
+          userId: result.userId,
+          authUserDeleted: result.authUserDeleted,
         });
       }
 
-      // -----------------------------------------------------------
-      // ACTION: PRE-AUTHORIZE EMAIL (public.authorized_emails table)
-      // -----------------------------------------------------------
+      // ACTION: CREATE / PRE-AUTHORIZE USER ACCOUNT (authorized_emails + auth.users + profiles)
       const cleanEmail = String(email || '').trim().toLowerCase();
       const cleanRole = String(role || 'maker').trim().toLowerCase();
+      const cleanStatus = ['approved', 'pending', 'rejected'].includes(String(status || '').toLowerCase())
+        ? String(status).toLowerCase()
+        : 'approved';
       const cleanStudio = String(studio_name || school || '').trim();
-      const authorizer = String(authorized_by || verification.email || 'ssumollah@gmail.com').trim();
+      const authorizer = String(authorized_by || access.email || 'ssumollah@gmail.com').trim();
       const displayName = String(full_name || name || cleanEmail.split('@')[0]).trim();
 
       if (!cleanEmail || !cleanEmail.includes('@')) {
         return res.status(400).json({ success: false, error: 'Valid email address is required.' });
       }
 
-      const validRoles = ['admin', 'maker', 'customer'];
+      const validRoles = ['admin', 'maker', 'customer', 'master_admin'];
       if (!validRoles.includes(cleanRole)) {
         return res.status(400).json({
           success: false,
-          error: `Invalid role: ${cleanRole}. Must be admin, maker, or customer.`,
+          error: `Invalid role: ${cleanRole}. Must be admin, maker, customer, or master_admin.`,
         });
       }
 
-      // 1. Upsert into public.authorized_emails table & site_settings
-      const record = await upsertAuthorizedEmailToSupabase({
+      const provisioned = await provisionAuthAndProfileUser({
         email: cleanEmail,
-        role: cleanRole,
-        studio_name: cleanStudio || (cleanRole === 'admin' ? 'ArtisansKart Platform Headquarters' : 'Independent Studio Guild'),
         name: displayName,
-        authorized_by: authorizer,
+        role: cleanRole,
+        status: cleanStatus,
+        school: cleanStudio,
+        isActive: cleanStatus === 'approved',
+        authorizedBy: authorizer,
       });
 
-      // 2. If user already exists in Supabase profiles, update role immediately
-      try {
-        const { data: existingProfile } = await supabaseAdmin
-          .from('profiles')
-          .select('id, email, role')
-          .ilike('email', cleanEmail)
-          .maybeSingle();
-
-        if (existingProfile?.id) {
-          const isMaster = cleanEmail === 'ssumollah@gmail.com';
-          const targetDbRole = isMaster ? 'admin' : cleanRole;
-
-          await supabaseAdmin
-            .from('profiles')
-            .update({
-              role: targetDbRole,
-              school: cleanStudio,
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', existingProfile.id);
-
-          try {
-            await supabaseAdmin.auth.admin.updateUserById(existingProfile.id, {
-              user_metadata: { role: cleanRole, status: 'approved', school: cleanStudio },
-            });
-          } catch (e) {}
-        }
-      } catch (profileErr: any) {
-        console.warn('Notice updating profile for authorized email:', profileErr.message);
-      }
-
-      console.log(`🛡️ [Email Authorized in Supabase] ${cleanEmail} -> ${cleanRole.toUpperCase()} (by ${authorizer})`);
+      await recordAdminAuditLog(supabaseAdmin, {
+        actorId: access.user?.id,
+        actorEmail: access.email,
+        actorRole: access.role,
+        targetUserId: provisioned.id,
+        operationType: 'user_create_authorize',
+        action: 'admin.user_authorize',
+        entityType: 'user',
+        entityId: provisioned.id,
+        newValue: { email: cleanEmail, role: cleanRole, status: cleanStatus, school: cleanStudio },
+        summary: `Saved user ${cleanEmail} as ${cleanRole} (${cleanStatus}) in Supabase profiles & auth`,
+      });
 
       return res.json({
         success: true,
-        authorizedEmail: record,
-        message: `Email ${cleanEmail} successfully authorized for ${cleanRole.toUpperCase()} role.`,
+        user: {
+          id: provisioned.id,
+          email: provisioned.email,
+          name: displayName,
+          role: cleanRole,
+          status: cleanStatus,
+          school: cleanStudio,
+        },
+        authorizedEmail: {
+          email: provisioned.email,
+          role: cleanRole,
+          studio_name: cleanStudio,
+          name: displayName,
+        },
+        message: `${displayName} (${cleanEmail}) saved as ${cleanRole.toUpperCase()} in Supabase.`,
       });
     } catch (err: any) {
       console.error('❌ [/api/admin/manage-user Error]:', err.message);
-      return res.status(500).json({ success: false, error: err.message });
+      const statusCode = /cannot delete|required|invalid/i.test(String(err.message || '')) ? 400 : 500;
+      return res.status(statusCode).json({ success: false, error: err.message });
     }
   }
 );
@@ -5669,18 +5976,21 @@ app.post('/api/admin/update-role', async (req: Request, res: Response) => {
         } catch {}
       }
     } else if (resolvedEmail) {
-      // Pre-login email authorization path
+      // Pre-login email authorization path -> provision real auth.users + profiles row when approved
       if (persistedRole === 'customer' || nextStatus !== 'approved') {
         await deleteAuthorizedEmailFromSupabase(resolvedEmail);
         updatedProfile = { id: cleanUserId || `auth_${resolvedEmail}`, email: resolvedEmail, role: 'customer', status: nextStatus, school: targetSchool };
       } else {
-        updatedProfile = await upsertAuthorizedEmailToSupabase({
+        const provisioned = await provisionAuthAndProfileUser({
           email: resolvedEmail,
-          role: persistedRole,
-          studio_name: targetSchool,
           name: fullName,
-          authorized_by: access.email || 'ssumollah@gmail.com',
+          role: persistedRole,
+          status: nextStatus,
+          school: targetSchool,
+          isActive: true,
+          authorizedBy: access.email || 'ssumollah@gmail.com',
         });
+        updatedProfile = provisioned.profile;
       }
     } else {
       return res.status(400).json({ success: false, error: 'Valid target userId or email is required.' });
@@ -5869,46 +6179,58 @@ app.get('/api/admin/makers', async (req: Request, res: Response) => {
       }
     }
 
-    const { data: profiles, error } = await supabaseAdmin
-      .from('profiles')
-      .select('*')
-      .order('full_name', { ascending: true });
+    const [{ data: profiles, error }, authList] = await Promise.all([
+      supabaseAdmin
+        .from('profiles')
+        .select('*')
+        .eq('role', 'maker')
+        .order('full_name', { ascending: true }),
+      getAuthorizedEmailsFromSupabase(),
+    ]);
 
     if (error) {
       return res.status(500).json({ success: false, error: `Failed fetching makers from Supabase: ${error.message}` });
     }
 
-    const makerList = (profiles || []).map((p: any) => ({
-      id: p.id,
-      email: p.email,
-      name: p.full_name || (p.email ? p.email.split('@')[0] : 'Maker'),
-      full_name: p.full_name || (p.email ? p.email.split('@')[0] : 'Maker'),
-      role: p.role || 'maker',
-      status: p.status || 'approved',
-      isActive: p.is_active !== false && String(p.status || 'approved') === 'approved',
-      school: p.school || 'Independent Studio Guild',
-      avatar_url: p.avatar_url || '',
-      isAuthorizedPreLogin: false,
-      created_at: p.created_at,
-      updated_at: p.updated_at,
-    }));
+    const makerList = (profiles || [])
+      .filter((p: any) => p.is_active !== false && String(p.status || 'approved').toLowerCase() === 'approved')
+      .map((p: any) => ({
+        id: p.id,
+        email: p.email,
+        name: p.full_name || (p.email ? p.email.split('@')[0] : 'Maker'),
+        full_name: p.full_name || (p.email ? p.email.split('@')[0] : 'Maker'),
+        role: p.role || 'maker',
+        status: p.status || 'approved',
+        isActive: true,
+        school: p.school || 'Independent Craft Studio',
+        craftSpecialty: p.craft_specialty || 'Handmade Crafts',
+        avatar_url: p.avatar_url || '',
+        studioLogoUrl: p.studio_logo_url || '',
+        hidePhoto: Boolean(p.hide_photo),
+        isAuthorizedPreLogin: false,
+        created_at: p.created_at,
+        updated_at: p.updated_at,
+      }));
 
-    const authList = await getAuthorizedEmailsFromSupabase();
     const existingEmails = new Set(makerList.map((m) => (m.email || '').toLowerCase()));
 
     for (const authItem of authList) {
       const emailLower = (authItem.email || '').trim().toLowerCase();
-      if (emailLower && !existingEmails.has(emailLower)) {
+      const itemRole = String(authItem.role || 'maker').trim().toLowerCase();
+      if (itemRole === 'maker' && emailLower && !existingEmails.has(emailLower)) {
         makerList.push({
-          id: authItem.id || `auth_${authItem.email}`,
+          id: authItem.id || `auth_${emailLower}`,
           email: authItem.email,
           name: authItem.name || authItem.email.split('@')[0],
           full_name: authItem.name || authItem.email.split('@')[0],
-          role: authItem.role || 'maker',
+          role: 'maker',
           status: 'approved',
           isActive: true,
-          school: authItem.studio_name || authItem.school || 'Independent Studio Guild',
+          school: authItem.studio_name || authItem.school || 'Independent Craft Studio',
+          craftSpecialty: 'Handmade Crafts',
           avatar_url: '',
+          studioLogoUrl: '',
+          hidePhoto: false,
           isAuthorizedPreLogin: true,
           created_at: authItem.created_at || new Date().toISOString(),
           updated_at: authItem.updated_at || new Date().toISOString(),
@@ -6319,22 +6641,40 @@ app.post(['/api/products/save', '/api/products/create', '/api/admin/save-product
         } catch {}
       }
     } else if (rawMakerId.startsWith('auth_')) {
-      // Match against authorized_emails by ID to find email -> profile if user logged in
+      // Match against authorized_emails by ID or email and auto-provision profile UUID if needed
       const authList = await getAuthorizedEmailsFromSupabase();
-      const matchedAuth = authList.find((a) => String(a.id) === rawMakerId);
-      if (matchedAuth?.email) {
+      const emailFromPrefixed = rawMakerId.slice(5).trim().toLowerCase();
+      const matchedAuth = authList.find(
+        (a) => String(a.id) === rawMakerId || String(a.email || '').trim().toLowerCase() === emailFromPrefixed
+      );
+      const targetEmail = matchedAuth?.email || (emailFromPrefixed.includes('@') ? emailFromPrefixed : '');
+      if (targetEmail) {
         const { data: prof } = await supabaseAdmin
           .from('profiles')
           .select('id, full_name, school')
-          .ilike('email', matchedAuth.email)
+          .ilike('email', targetEmail)
           .maybeSingle();
-        if (prof?.id) validMakerId = prof.id;
+        if (prof?.id) {
+          validMakerId = prof.id;
+        } else if (matchedAuth) {
+          try {
+            const prov = await provisionAuthAndProfileUser({
+              email: targetEmail,
+              name: matchedAuth.name,
+              role: matchedAuth.role || 'maker',
+              status: 'approved',
+              school: matchedAuth.studio_name || matchedAuth.school,
+            });
+            validMakerId = prov.id;
+          } catch {}
+        }
       }
     } else if (!rawMakerId && makerName) {
-      // Attempt exact name match in profiles only if admin didn't pass an explicit unlinked custom maker
+      // Attempt exact name match in active makers only if admin didn't pass an explicit unlinked custom maker
       const { data: profByName } = await supabaseAdmin
         .from('profiles')
         .select('id, full_name, school')
+        .eq('role', 'maker')
         .ilike('full_name', makerName)
         .maybeSingle();
       if (profByName?.id) {
@@ -6487,8 +6827,9 @@ app.post('/api/admin/products/bulk', async (req: Request, res: Response) => {
     if (!access.authorized) {
       return res.status(access.statusCode).json({ success: false, error: access.error });
     }
-    const { action, uuids, category, makerId, makerName, makerSchool } = req.body || {};
-    const targetIds: string[] = Array.isArray(uuids) ? uuids.filter((id) => isValidUuid(id)) : [];
+    const { action, uuids, productUuids, category, makerId, makerName, makerSchool } = req.body || {};
+    const rawIdList = Array.isArray(uuids) ? uuids : Array.isArray(productUuids) ? productUuids : [];
+    const targetIds: string[] = rawIdList.filter((id) => isValidUuid(id));
     if (targetIds.length === 0) {
       return res.status(400).json({ success: false, error: 'Select at least one persisted product UUID.' });
     }
@@ -6498,7 +6839,7 @@ app.post('/api/admin/products/bulk', async (req: Request, res: Response) => {
 
     if (action === 'publish') {
       ({ error } = await supabaseAdmin.from('products').update({ is_published: true, updated_at: now }).in('id', targetIds));
-    } else if (action === 'unpublish') {
+    } else if (action === 'unpublish' || action === 'hide') {
       ({ error } = await supabaseAdmin.from('products').update({ is_published: false, updated_at: now }).in('id', targetIds));
     } else if (action === 'feature') {
       ({ error } = await supabaseAdmin.from('products').update({ is_featured: true, updated_at: now }).in('id', targetIds));
@@ -6507,7 +6848,26 @@ app.post('/api/admin/products/bulk', async (req: Request, res: Response) => {
     } else if (action === 'assign_category' && category) {
       ({ error } = await supabaseAdmin.from('products').update({ category_name: String(category), updated_at: now }).in('id', targetIds));
     } else if (action === 'assign_maker' && makerName) {
-      const validMId = isValidUuid(makerId) ? makerId : null;
+      let validMId: string | null = isValidUuid(makerId) ? makerId : null;
+      if (!validMId && typeof makerId === 'string' && makerId.trim()) {
+        const rawMId = makerId.trim();
+        const emailSlice = rawMId.startsWith('auth_') ? rawMId.slice(5).trim().toLowerCase() : rawMId.toLowerCase();
+        const authList = await getAuthorizedEmailsFromSupabase();
+        const matchedAuth = authList.find(
+          (a) => String(a.id) === rawMId || String(a.email || '').trim().toLowerCase() === emailSlice
+        );
+        const targetEmail = matchedAuth?.email || (emailSlice.includes('@') ? emailSlice : '');
+        if (targetEmail) {
+          const prov = await provisionAuthAndProfileUser({
+            email: targetEmail,
+            name: makerName || matchedAuth?.name,
+            role: 'maker',
+            status: 'approved',
+            school: makerSchool || matchedAuth?.studio_name || matchedAuth?.school,
+          }).catch(() => null);
+          if (prov?.id) validMId = prov.id;
+        }
+      }
       ({ error } = await supabaseAdmin
         .from('products')
         .update({
@@ -7276,28 +7636,39 @@ app.post('/api/admin/coupons', async (req: Request, res: Response) => {
 app.get('/api/admin/makers-full', async (req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
-    const access = await verifyAdminAccess(req, 'makers');
+    requireSupabaseAdmin();
+    const access = await verifyAdminAccess(req);
     if (!access.authorized) {
       return res.status(access.statusCode).json({ success: false, error: access.error });
     }
+    if (access.role === 'admin') {
+      const perms = access.profile?.admin_permissions || {};
+      if (!perms.makers && !perms.products && !perms.orders) {
+        return res.status(403).json({
+          success: false,
+          error: 'Unauthorized: Missing admin permission (makers, products, or orders).',
+        });
+      }
+    }
 
-    const [{ data: profiles }, { data: products }, allOrders, privacyMap, makerExtMap, globalPct] = await Promise.all([
+    const [{ data: profiles }, { data: products }, allOrders, privacyMap, makerExtMap, globalPct, authList] = await Promise.all([
       supabaseAdmin.from('profiles').select('*').order('full_name', { ascending: true }),
       supabaseAdmin.from('products').select('id, title, price, maker_id, maker_name, is_published'),
       getAllOrdersFromAllStores(),
       loadMakerPrivacyMap(),
       readSettingKey<Record<string, any>>(supabaseAdmin, 'maker_profiles_ext_v1', {}),
       getAuthoritativeMakerCommissionPercent(),
+      getAuthorizedEmailsFromSupabase(),
     ]);
 
-    const makers = (profiles || []).filter((p: any) => ['maker', 'admin', 'master_admin'].includes(String(p.role || '').toLowerCase())).map((p: any) => {
+    const mapProfileToMaker = (p: any) => {
       const ext = makerExtMap[p.id] || {};
       const slug = toUrlSlug(p.full_name || '');
       const hidePhoto = Boolean(p.hide_photo || ext.hidePhoto || isMakerPhotoHidden(privacyMap, { userId: p.id, slug, name: p.full_name }));
       const makerProducts = (products || []).filter(
         (prod: any) =>
           (prod.maker_id && String(prod.maker_id) === String(p.id)) ||
-          (p.full_name && String(prod.maker_name || '').trim().toLowerCase() === String(p.full_name).trim().toLowerCase())
+          (!prod.maker_id && p.full_name && String(prod.maker_name || '').trim().toLowerCase() === String(p.full_name).trim().toLowerCase())
       );
       const makerOrders = allOrders.filter(
         (o: any) =>
@@ -7328,11 +7699,191 @@ app.get('/api/admin/makers-full', async (req: Request, res: Response) => {
         totalEarnings: roundCurrency(totalEarnings),
         createdAt: p.created_at,
       };
-    });
+    };
 
-    return res.json({ success: true, makers, globalCommissionPercent: globalPct });
+    const makers = (profiles || [])
+      .filter((p: any) => String(p.role || '').toLowerCase() === 'maker')
+      .map(mapProfileToMaker);
+
+    const seenEmails = new Set(makers.map((m) => String(m.email || '').trim().toLowerCase()).filter(Boolean));
+    for (const authItem of authList) {
+      const emailLower = String(authItem.email || '').trim().toLowerCase();
+      const itemRole = String(authItem.role || 'maker').trim().toLowerCase();
+      if (itemRole === 'maker' && emailLower && !seenEmails.has(emailLower)) {
+        const displayName = authItem.name || emailLower.split('@')[0];
+        const matchingProducts = (products || []).filter(
+          (prod: any) => String(prod.maker_name || '').trim().toLowerCase() === displayName.toLowerCase()
+        );
+        makers.push({
+          id: authItem.id || `auth_${emailLower}`,
+          email: emailLower,
+          name: displayName,
+          role: 'maker',
+          status: 'approved',
+          school: authItem.studio_name || authItem.school || 'Independent Craft Studio',
+          bio: '',
+          avatarUrl: '',
+          studioLogoUrl: '',
+          phone: '',
+          craftSpecialty: 'Handmade Crafts',
+          payoutUpi: '',
+          isActive: true,
+          commissionPercent: null,
+          effectiveCommissionPercent: globalPct,
+          hidePhoto: false,
+          productsCount: matchingProducts.length,
+          ordersCount: 0,
+          totalEarnings: 0,
+          createdAt: authItem.created_at,
+        });
+        seenEmails.add(emailLower);
+      }
+    }
+
+    makers.sort((a, b) => a.name.localeCompare(b.name));
+
+    const staffAccounts = (profiles || [])
+      .filter((p: any) => ['admin', 'master_admin'].includes(String(p.role || '').toLowerCase()))
+      .map(mapProfileToMaker);
+
+    return res.json({ success: true, makers, staffAccounts, globalCommissionPercent: globalPct });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/makers/create', async (req: Request, res: Response) => {
+  try {
+    requireSupabaseAdmin();
+    const access = await verifyAdminAccess(req, 'makers');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+
+    const {
+      email,
+      name,
+      school,
+      bio,
+      phone,
+      craftSpecialty,
+      payoutUpi,
+      avatarUrl,
+      studioLogoUrl,
+      hidePhoto,
+      isActive,
+      commissionPercent,
+    } = req.body || {};
+
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanName = String(name || '').trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      return res.status(400).json({ success: false, error: 'Valid maker email address is required.' });
+    }
+    if (!cleanName) {
+      return res.status(400).json({ success: false, error: 'Maker display name is required.' });
+    }
+
+    // Do not overwrite an existing Master Admin or Co-Admin account via maker creation
+    const { data: existingProf } = await supabaseAdmin
+      .from('profiles')
+      .select('id, role')
+      .ilike('email', cleanEmail)
+      .maybeSingle();
+    if (existingProf && ['master_admin', 'admin'].includes(String(existingProf.role || '').toLowerCase())) {
+      return res.status(400).json({
+        success: false,
+        error: `This email belongs to an existing ${existingProf.role} account.`,
+      });
+    }
+
+    const parsedCommission =
+      commissionPercent === undefined || commissionPercent === '' || commissionPercent === null
+        ? null
+        : Math.min(95, Math.max(10, Number(commissionPercent)));
+
+    const provisioned = await provisionAuthAndProfileUser({
+      email: cleanEmail,
+      name: cleanName,
+      role: 'maker',
+      status: isActive === false ? 'rejected' : 'approved',
+      isActive: isActive !== false,
+      school: String(school || 'Independent Craft Studio').trim(),
+      bio: String(bio || '').trim(),
+      phone: String(phone || '').trim(),
+      craftSpecialty: String(craftSpecialty || 'Handmade Crafts').trim(),
+      payoutUpi: String(payoutUpi || '').trim(),
+      avatarUrl: String(avatarUrl || '').trim(),
+      studioLogoUrl: String(studioLogoUrl || '').trim(),
+      hidePhoto: Boolean(hidePhoto),
+      commissionPercent: parsedCommission,
+      authorizedBy: access.email || 'ssumollah@gmail.com',
+    });
+
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      targetUserId: provisioned.id,
+      operationType: 'maker_create',
+      action: 'maker.create',
+      entityType: 'maker',
+      entityId: provisioned.id,
+      newValue: { email: cleanEmail, name: cleanName, school: school || 'Independent Craft Studio' },
+      summary: `Created maker "${cleanName}" (${cleanEmail}) in Supabase`,
+    });
+
+    return res.status(201).json({
+      success: true,
+      maker: {
+        id: provisioned.id,
+        email: provisioned.email,
+        name: cleanName,
+        school: school || 'Independent Craft Studio',
+      },
+      message: `Maker "${cleanName}" saved to Supabase.`,
+    });
+  } catch (err: any) {
+    return res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/makers/delete', async (req: Request, res: Response) => {
+  try {
+    requireSupabaseAdmin();
+    const access = await verifyAdminAccess(req, 'makers');
+    if (!access.authorized) {
+      return res.status(access.statusCode).json({ success: false, error: access.error });
+    }
+
+    const { makerId, userId, email } = req.body || {};
+    const result = await deleteUserOrMakerRecord({
+      userId: makerId || userId,
+      email,
+      makersOnly: true,
+    });
+
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorId: access.user?.id,
+      actorEmail: access.email,
+      actorRole: access.role,
+      targetUserId: result.userId || result.email,
+      operationType: 'maker_delete',
+      action: 'maker.delete',
+      entityType: 'maker',
+      entityId: result.userId || result.email,
+      summary: `Deleted maker "${result.deletedName || result.email || result.userId}" from Supabase and unlinked products`,
+    });
+
+    return res.json({
+      success: true,
+      email: result.email,
+      userId: result.userId,
+      message: `Maker "${result.deletedName || result.email || result.userId}" permanently deleted from Supabase.`,
+    });
+  } catch (err: any) {
+    const statusCode = /cannot delete|only maker|required/i.test(String(err.message || '')) ? 400 : 500;
+    return res.status(statusCode).json({ success: false, error: err.message });
   }
 });
 
@@ -7487,21 +8038,69 @@ app.post('/api/admin/makers/update', async (req: Request, res: Response) => {
 
 app.post('/api/admin/makers/assign-products', async (req: Request, res: Response) => {
   try {
+    requireSupabaseAdmin();
     const access = await verifyAdminAccess(req, 'makers');
     if (!access.authorized) {
       return res.status(access.statusCode).json({ success: false, error: access.error });
     }
-    const { makerId, makerName, makerSchool, productUuids } = req.body || {};
-    if (!isValidUuid(makerId) || !Array.isArray(productUuids) || productUuids.length === 0) {
-      return res.status(400).json({ success: false, error: 'makerId UUID and productUuids array are required.' });
+    const { makerId, makerEmail, makerName, makerSchool, productUuids } = req.body || {};
+    if (!Array.isArray(productUuids) || productUuids.length === 0) {
+      return res.status(400).json({ success: false, error: 'Select at least one persisted product UUID to assign.' });
     }
     const validProds = productUuids.filter((u) => isValidUuid(u));
+    if (validProds.length === 0) {
+      return res.status(400).json({ success: false, error: 'No valid product UUIDs were provided.' });
+    }
+
+    let resolvedMakerId = isValidUuid(makerId) ? String(makerId).trim() : '';
+    const rawMakerRef = String(makerId || '').trim();
+    let effectiveEmail = String(makerEmail || '').trim().toLowerCase();
+    if (!effectiveEmail && rawMakerRef.startsWith('auth_')) {
+      const sliced = rawMakerRef.slice(5).trim().toLowerCase();
+      if (sliced.includes('@')) effectiveEmail = sliced;
+    } else if (!effectiveEmail && rawMakerRef.includes('@')) {
+      effectiveEmail = rawMakerRef.toLowerCase();
+    }
+
+    let matchedAuth: any = null;
+    if (!resolvedMakerId && !effectiveEmail && rawMakerRef) {
+      const authList = await getAuthorizedEmailsFromSupabase();
+      matchedAuth = authList.find((a) => String(a.id) === rawMakerRef);
+      if (matchedAuth?.email) effectiveEmail = String(matchedAuth.email).trim().toLowerCase();
+    }
+
+    if (!resolvedMakerId && effectiveEmail && effectiveEmail.includes('@')) {
+      const { data: existingProf } = await supabaseAdmin
+        .from('profiles')
+        .select('id')
+        .ilike('email', effectiveEmail)
+        .maybeSingle();
+      if (existingProf?.id) {
+        resolvedMakerId = String(existingProf.id);
+      } else {
+        const prov = await provisionAuthAndProfileUser({
+          email: effectiveEmail,
+          name: makerName ? String(makerName) : matchedAuth?.name,
+          role: 'maker',
+          status: 'approved',
+          school: makerSchool ? String(makerSchool) : matchedAuth?.studio_name || matchedAuth?.school,
+          isActive: true,
+          authorizedBy: access.email || 'ssumollah@gmail.com',
+        });
+        resolvedMakerId = prov.id;
+      }
+    }
+
+    if (!isValidUuid(resolvedMakerId)) {
+      return res.status(400).json({ success: false, error: 'Valid maker account UUID or email is required.' });
+    }
+
     const { error } = await supabaseAdmin
       .from('products')
       .update({
-        maker_id: makerId,
-        ...(makerName ? { maker_name: String(makerName) } : {}),
-        ...(makerSchool ? { maker_school: String(makerSchool) } : {}),
+        maker_id: resolvedMakerId,
+        ...(makerName ? { maker_name: String(makerName).trim() } : {}),
+        ...(makerSchool ? { maker_school: String(makerSchool).trim() } : {}),
         updated_at: new Date().toISOString(),
       })
       .in('id', validProds);
@@ -7512,15 +8111,15 @@ app.post('/api/admin/makers/assign-products', async (req: Request, res: Response
       actorId: access.user?.id,
       actorEmail: access.email,
       actorRole: access.role,
-      targetUserId: makerId,
+      targetUserId: resolvedMakerId,
       operationType: 'maker_assign_products',
       action: 'maker.assign_products',
       entityType: 'maker',
-      entityId: makerId,
-      summary: `Assigned ${validProds.length} product(s) to maker "${makerName || makerId}"`,
+      entityId: resolvedMakerId,
+      summary: `Assigned ${validProds.length} product(s) to maker "${makerName || resolvedMakerId}"`,
     });
 
-    return res.json({ success: true, count: validProds.length });
+    return res.json({ success: true, count: validProds.length, makerId: resolvedMakerId });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -8719,14 +9318,15 @@ app.post('/api/maker/privacy', async (req: Request, res: Response) => {
 // Live-synced with Admin maker edits & product reassignments (no-store caching)
 // -------------------------------------------------------------
 async function buildPublicMakersDirectory() {
-  const [{ data: dbProducts }, { data: dbProfiles }, { data: dbApps }, allReviews, privacyMap, makerExtMap] = await Promise.all([
+  const [{ data: dbProducts }, { data: dbProfiles }, { data: dbApps }, authList, allReviews, privacyMap, makerExtMap] = await Promise.all([
     supabaseReadClient.from('products').select('*').order('created_at', { ascending: false }),
     hasServiceRoleKey
-      ? supabaseAdmin.from('profiles').select('*').in('role', ['maker', 'admin'])
-      : supabaseReadClient.from('profiles').select('*').eq('role', 'maker'),
+      ? supabaseAdmin.from('profiles').select('*').order('full_name', { ascending: true })
+      : supabaseReadClient.from('profiles').select('*').eq('role', 'maker').order('full_name', { ascending: true }),
     hasServiceRoleKey
       ? supabaseAdmin.from('maker_applications').select('user_id, applicant_name, studio_name, craft_type, status').eq('status', 'approved')
       : Promise.resolve({ data: [] as any[] }),
+    hasServiceRoleKey ? getAuthorizedEmailsFromSupabase() : Promise.resolve([] as any[]),
     loadPersistedReviews(),
     loadMakerPrivacyMap(),
     readSettingKey<Record<string, any>>(supabaseReadClient, 'maker_profiles_ext_v1', {}),
@@ -8737,32 +9337,34 @@ async function buildPublicMakersDirectory() {
   const approvedApps = Array.isArray(dbApps) ? dbApps : [];
 
   const profileById = new Map<string, any>();
+  const profileByEmail = new Map<string, any>();
   const approvedUserIds = new Set<string>();
+
   profiles.forEach((p: any) => {
     profileById.set(String(p.id), p);
+    const emailLower = String(p.email || '').trim().toLowerCase();
+    if (emailLower) profileByEmail.set(emailLower, p);
+
     const ext = makerExtMap[p.id] || {};
-    const isMakerActive = p.is_active !== false && ext.isActive !== false && String(p.status || 'approved') === 'approved';
-    if (String(p.role || '').toLowerCase() === 'maker' && isMakerActive) {
+    const isMakerRole = String(p.role || '').toLowerCase() === 'maker';
+    const isMakerActive = p.is_active !== false && ext.isActive !== false && String(p.status || 'approved').toLowerCase() === 'approved';
+    if (isMakerRole && isMakerActive) {
       approvedUserIds.add(String(p.id));
     }
   });
-  approvedApps.forEach((a: any) => {
-    const prof = a.user_id ? profileById.get(String(a.user_id)) : null;
-    const ext = prof ? makerExtMap[prof.id] || {} : {};
-    const isProfActive = !prof || (prof.is_active !== false && ext.isActive !== false && String(prof.status || 'approved') === 'approved');
-    if (a.user_id && isProfActive) approvedUserIds.add(String(a.user_id));
-  });
 
   const storefrontMap = new Map<string, any>();
+  const storefrontById = new Map<string, any>();
 
-  // First seed storefronts from active maker profiles
+  // 1. Seed storefronts strictly from active approved Maker profiles
   for (const prof of profiles) {
     if (String(prof.role || '').toLowerCase() !== 'maker') continue;
     const ext = makerExtMap[prof.id] || {};
-    if (prof.is_active === false || ext.isActive === false || String(prof.status || 'approved') !== 'approved') continue;
+    if (prof.is_active === false || ext.isActive === false || String(prof.status || 'approved').toLowerCase() !== 'approved') continue;
 
     const displayName = String(prof.full_name || 'Artisan Creator').trim();
-    const slug = toUrlSlug(displayName) || `maker-${String(prof.id).slice(0, 8)}`;
+    const baseSlug = toUrlSlug(displayName) || `maker-${String(prof.id).slice(0, 8)}`;
+    const slug = storefrontMap.has(baseSlug) ? `${baseSlug}-${String(prof.id).slice(0, 4)}` : baseSlug;
     const appInfo = approvedApps.find((a: any) => String(a.user_id) === String(prof.id));
     const hidePhoto = Boolean(
       prof.hide_photo ||
@@ -8770,7 +9372,7 @@ async function buildPublicMakersDirectory() {
         isMakerPhotoHidden(privacyMap, { userId: String(prof.id), slug, name: displayName })
     );
 
-    storefrontMap.set(slug, {
+    const entry = {
       id: prof.id,
       slug,
       name: displayName,
@@ -8782,45 +9384,59 @@ async function buildPublicMakersDirectory() {
       hidePhoto,
       isApproved: true,
       products: [] as any[],
-    });
+    };
+
+    storefrontMap.set(slug, entry);
+    storefrontById.set(String(prof.id), entry);
   }
 
-  // Group all published products under their current assigned maker storefront
+  // 2. Also include pre-authorized active Makers from authorized_emails who haven't signed in yet
+  for (const authItem of authList) {
+    const emailLower = String(authItem.email || '').trim().toLowerCase();
+    const itemRole = String(authItem.role || '').trim().toLowerCase();
+    if (itemRole !== 'maker' || !emailLower) continue;
+    if (profileByEmail.has(emailLower)) continue;
+
+    const displayName = String(authItem.name || emailLower.split('@')[0]).trim();
+    const baseSlug = toUrlSlug(displayName) || `maker-${emailLower.split('@')[0]}`;
+    const slug = storefrontMap.has(baseSlug) ? `${baseSlug}-${Math.abs(computeStableProductHash(emailLower)).toString().slice(0, 3)}` : baseSlug;
+    const hidePhoto = isMakerPhotoHidden(privacyMap, { userId: String(authItem.id || ''), slug, name: displayName });
+
+    const entry = {
+      id: authItem.id || `auth_${emailLower}`,
+      slug,
+      name: displayName,
+      studio: String(authItem.studio_name || authItem.school || 'Independent Craft Studio').trim(),
+      craftSpecialty: 'Handmade Artisan Crafts',
+      bio: '',
+      avatarUrl: '',
+      studioLogoUrl: '',
+      hidePhoto,
+      isApproved: true,
+      products: [] as any[],
+    };
+
+    storefrontMap.set(slug, entry);
+    storefrontById.set(String(entry.id), entry);
+  }
+
+  // 3. Associate published products ONLY to active approved Makers (never invent ghost storefronts for deleted makers or non-maker admins!)
   for (const prod of products) {
-    const linkedProfile = prod.makerId ? profileById.get(String(prod.makerId)) : null;
-    const ext = linkedProfile ? makerExtMap[linkedProfile.id] || {} : {};
-    if (linkedProfile && (linkedProfile.is_active === false || ext.isActive === false || String(linkedProfile.status || 'approved') !== 'approved')) continue;
-
-    const makerName = String(linkedProfile?.full_name || prod.maker || 'Independent Artisan').trim();
-    const slug = toUrlSlug(makerName) || 'independent-artisan';
-
-    let entry = storefrontMap.get(slug);
-    if (!entry) {
-      const isApproved = Boolean(prod.makerId && approvedUserIds.has(String(prod.makerId)));
-      const hidePhoto = Boolean(
-        linkedProfile?.hide_photo ||
-          ext.hidePhoto ||
-          isMakerPhotoHidden(privacyMap, { userId: String(prod.makerId || ''), slug, name: makerName })
-      );
-      entry = {
-        id: prod.makerId || slug,
-        slug,
-        name: makerName,
-        studio: String(linkedProfile?.school || prod.school || 'Independent Craft Studio').trim(),
-        craftSpecialty: String(linkedProfile?.craft_specialty || ext.craftSpecialty || prod.category || 'Handmade Crafts').trim(),
-        bio: String(linkedProfile?.bio || '').trim(),
-        avatarUrl: hidePhoto ? '' : (linkedProfile?.avatar_url || ''),
-        studioLogoUrl: String(linkedProfile?.studio_logo_url || ext.studioLogoUrl || '').trim(),
-        hidePhoto,
-        isApproved,
-        products: [] as any[],
-      };
-      storefrontMap.set(slug, entry);
+    let targetStorefront: any = null;
+    if (prod.makerId && storefrontById.has(String(prod.makerId))) {
+      targetStorefront = storefrontById.get(String(prod.makerId));
+    } else if (!prod.makerId || !profileById.has(String(prod.makerId))) {
+      // Only match by name if the product is NOT explicitly linked to a different existing non-maker/suspended profile
+      const nameSlug = toUrlSlug(String(prod.maker || ''));
+      if (nameSlug && storefrontMap.has(nameSlug)) {
+        targetStorefront = storefrontMap.get(nameSlug);
+      }
     }
 
-    entry.products.push(prod);
-    if (entry.craftSpecialty === 'Handmade Artisan Crafts' && prod.category) {
-      entry.craftSpecialty = prod.category;
+    if (!targetStorefront) continue;
+    targetStorefront.products.push(prod);
+    if (targetStorefront.craftSpecialty === 'Handmade Artisan Crafts' && prod.category) {
+      targetStorefront.craftSpecialty = prod.category;
     }
   }
 
@@ -8855,7 +9471,7 @@ async function buildPublicMakersDirectory() {
   return {
     storefronts,
     publishedProductsCount: products.length,
-    approvedMakersCount: approvedUserIds.size,
+    approvedMakersCount: storefronts.length,
     activeMakersCount: storefronts.filter((s) => s.productsCount > 0).length,
     totalMakersProfilesCount: profiles.filter((p: any) => String(p.role || '').toLowerCase() === 'maker').length,
     verifiedReviewsCount: visibleReviews.length,

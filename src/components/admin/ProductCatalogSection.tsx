@@ -53,6 +53,7 @@ export const ProductCatalogSection: React.FC<ProductCatalogSectionProps> = ({
 }) => {
   const [adminProducts, setAdminProducts] = useState<Product[]>(contextProducts);
   const [makers, setMakers] = useState<AdminMakerFullItem[]>([]);
+  const [staffAccounts, setStaffAccounts] = useState<AdminMakerFullItem[]>([]);
   const [loading, setLoading] = useState(false);
 
   const [search, setSearch] = useState('');
@@ -79,35 +80,46 @@ export const ProductCatalogSection: React.FC<ProductCatalogSectionProps> = ({
     try {
       const [allProds, makersRes] = await Promise.all([
         fetchAdminAllProducts().catch(() => contextProducts),
-        fetchAdminMakersFull().catch(() => ({ makers: [], globalCommissionPercent: 65 })),
+        fetchAdminMakersFull().catch(() => ({ makers: [], staffAccounts: [], globalCommissionPercent: 65 })),
       ]);
       setAdminProducts(allProds.length > 0 ? allProds : contextProducts);
-      if (makersRes.makers.length > 0) {
-        setMakers(makersRes.makers);
-      } else {
-        setMakers(
-          makersFallback.map((m) => ({
-            id: m.id,
-            email: m.email,
-            name: m.full_name || m.name || m.email,
-            role: m.role,
-            school: m.school || 'Independent Craft Studio',
-            bio: m.bio || '',
-            avatarUrl: m.avatar_url || '',
-            studioLogoUrl: m.studioLogoUrl || '',
-            phone: '',
-            craftSpecialty: m.craftSpecialty || 'Handmade Crafts',
-            payoutUpi: m.payout_upi || '',
-            isActive: true,
-            commissionPercent: null,
-            effectiveCommissionPercent: 65,
-            hidePhoto: Boolean(m.hidePhoto),
-            productsCount: 0,
-            ordersCount: 0,
-            totalEarnings: 0,
-          }))
-        );
+
+      const fallbackMapped: AdminMakerFullItem[] = makersFallback.map((m) => ({
+        id: m.id,
+        email: m.email,
+        name: m.full_name || m.name || m.email,
+        role: m.role,
+        school: m.school || 'Independent Craft Studio',
+        bio: m.bio || '',
+        avatarUrl: m.avatar_url || '',
+        studioLogoUrl: m.studioLogoUrl || '',
+        phone: '',
+        craftSpecialty: m.craftSpecialty || 'Handmade Crafts',
+        payoutUpi: m.payout_upi || '',
+        isActive: m.isActive !== false,
+        commissionPercent: null,
+        effectiveCommissionPercent: makersRes.globalCommissionPercent || 65,
+        hidePhoto: Boolean(m.hidePhoto),
+        productsCount: 0,
+        ordersCount: 0,
+        totalEarnings: 0,
+      }));
+
+      // Combine makers-full response with fallback so newly created/pre-authorized makers always appear
+      const combinedMakers = [...makersRes.makers];
+      const seenEmails = new Set(combinedMakers.map((m) => (m.email || '').trim().toLowerCase()).filter(Boolean));
+      const seenIds = new Set(combinedMakers.map((m) => String(m.id)));
+      for (const fb of fallbackMapped) {
+        const emailLower = (fb.email || '').trim().toLowerCase();
+        if (!seenIds.has(String(fb.id)) && (!emailLower || !seenEmails.has(emailLower))) {
+          combinedMakers.push(fb);
+          seenIds.add(String(fb.id));
+          if (emailLower) seenEmails.add(emailLower);
+        }
       }
+      combinedMakers.sort((a, b) => a.name.localeCompare(b.name));
+      setMakers(combinedMakers);
+      setStaffAccounts(makersRes.staffAccounts || []);
     } finally {
       setLoading(false);
     }
@@ -115,7 +127,7 @@ export const ProductCatalogSection: React.FC<ProductCatalogSectionProps> = ({
 
   useEffect(() => {
     loadFullCatalog();
-  }, [contextProducts.length]);
+  }, [contextProducts, makersFallback]);
 
   const categoryOptions = useMemo(() => {
     const names = new Set<string>(categories.map((c) => c.name));
@@ -147,6 +159,7 @@ export const ProductCatalogSection: React.FC<ProductCatalogSectionProps> = ({
   }, [adminProducts, search, categoryFilter, makerFilter, visibilityFilter]);
 
   const openCreateForm = () => {
+    loadFullCatalog();
     setFormMode('create');
     setCustomCategory('');
     setDraft({
@@ -181,6 +194,7 @@ export const ProductCatalogSection: React.FC<ProductCatalogSectionProps> = ({
   };
 
   const openEditForm = (p: Product) => {
+    loadFullCatalog();
     setFormMode('edit');
     setCustomCategory('');
     setDraft({
@@ -260,13 +274,15 @@ export const ProductCatalogSection: React.FC<ProductCatalogSectionProps> = ({
     }
   };
 
+  const allAssignableMakers = useMemo(() => [...makers, ...staffAccounts], [makers, staffAccounts]);
+
   const handleBulkAction = async (action: 'publish' | 'hide' | 'assign_maker') => {
     if (selectedUuids.length === 0) return;
     if (action === 'assign_maker' && !bulkMakerId) {
       showToast('Select a maker for bulk assignment.', 'alert-circle');
       return;
     }
-    const targetMaker = makers.find((m) => m.id === bulkMakerId);
+    const targetMaker = allAssignableMakers.find((m) => m.id === bulkMakerId);
     setBulkLoading(true);
     try {
       await bulkUpdateAdminProducts({
@@ -423,9 +439,24 @@ export const ProductCatalogSection: React.FC<ProductCatalogSectionProps> = ({
                 className="px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-600 text-xs text-white"
               >
                 <option value="">Assign Maker...</option>
-                {makers.map((m) => (
-                  <option key={m.id} value={m.id}>{m.name}</option>
-                ))}
+                {makers.length > 0 && (
+                  <optgroup label={`Approved Makers (${makers.length})`}>
+                    {makers.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.school})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {staffAccounts.length > 0 && (
+                  <optgroup label="Platform Admins (Optional)">
+                    {staffAccounts.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.role === 'master_admin' ? 'Master Admin' : 'Admin'})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
               <button
                 type="button"
@@ -554,14 +585,19 @@ export const ProductCatalogSection: React.FC<ProductCatalogSectionProps> = ({
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">Assign Maker Account</label>
               <select
-                value={draft.makerId || ''}
+                value={allAssignableMakers.some((m) => m.id === draft.makerId) ? draft.makerId || '' : ''}
                 onChange={(e) => {
                   const val = e.target.value;
                   if (!val) {
-                    setDraft({ ...draft, makerId: '' });
+                    setDraft({
+                      ...draft,
+                      makerId: '',
+                      maker: draft.maker && allAssignableMakers.some((m) => m.name === draft.maker) ? 'ArtisansKart Studio' : draft.maker,
+                      school: 'Independent Craft Studio',
+                    });
                     return;
                   }
-                  const match = makers.find((m) => m.id === val || m.email === val);
+                  const match = allAssignableMakers.find((m) => m.id === val || m.email === val);
                   setDraft({
                     ...draft,
                     makerId: val,
@@ -571,13 +607,36 @@ export const ProductCatalogSection: React.FC<ProductCatalogSectionProps> = ({
                 }}
                 className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
               >
-                <option value="">-- Unassigned (No Maker Link) --</option>
-                {makers.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ({m.school})
-                  </option>
-                ))}
+                <option value="">-- Unassigned (ArtisansKart Studio) --</option>
+                {makers.length > 0 && (
+                  <optgroup label={`Approved Makers (${makers.length})`}>
+                    {makers.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.school}){m.isActive === false ? ' [Paused]' : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {staffAccounts.length > 0 && (
+                  <optgroup label="Platform Admins (Optional)">
+                    {staffAccounts.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.role === 'master_admin' ? 'Master Admin' : 'Admin'})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
+              {makers.length === 0 && (
+                <p className="text-[11px] text-amber-700 mt-1">
+                  No maker accounts found yet. Add a maker in Makers &amp; Studios or Admin &amp; Permissions.
+                </p>
+              )}
+              {draft.makerId && !allAssignableMakers.some((m) => m.id === draft.makerId) && (
+                <p className="text-[11px] text-amber-700 mt-1">
+                  Previously assigned maker was removed. Select an active maker above to re-link.
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">Public Maker Name *</label>
