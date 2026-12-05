@@ -553,7 +553,7 @@ export const DEFAULT_CMS_PAGES: Record<string, CmsPageRecord> = {
         {
           title: '3. Orders, Payments & Verification',
           description:
-            'Orders are confirmed only after cryptographic Razorpay payment verification (or eligible 100% promotional checkout validation) and database persistence.',
+            'Orders are confirmed only after cryptographic Razorpay payment verification and database persistence.',
         },
         {
           title: '4. Intellectual Property',
@@ -564,6 +564,26 @@ export const DEFAULT_CMS_PAGES: Record<string, CmsPageRecord> = {
     },
   },
 };
+
+export const BLOCKED_TEST_COUPON_CODES = new Set([
+  'RAZORPAYTEST',
+  'RAZORPAY1',
+  'TEST100',
+  'FREE100',
+  'TEST1',
+  'TEST',
+  'FREETEST',
+  'BYPASS',
+]);
+
+export function isBlockedTestCoupon(code: unknown, rawCoupon?: any): boolean {
+  const clean = String(code || '').trim().toUpperCase();
+  if (!clean) return false;
+  if (BLOCKED_TEST_COUPON_CODES.has(clean)) return true;
+  if (rawCoupon && (Boolean(rawCoupon.isTestCoupon) || Boolean(rawCoupon.is_test_coupon))) return true;
+  if (rawCoupon && (rawCoupon.discountType === 'token_1' || rawCoupon.discount_type === 'token_1')) return true;
+  return false;
+}
 
 export const DEFAULT_COUPONS: CouponItem[] = [
   {
@@ -576,7 +596,6 @@ export const DEFAULT_COUPONS: CouponItem[] = [
     maxDiscountAmount: 100,
     waivePackaging: false,
     waiveShipping: false,
-    isTestCoupon: false,
     isActive: true,
     timesUsed: 0,
   },
@@ -590,7 +609,6 @@ export const DEFAULT_COUPONS: CouponItem[] = [
     maxDiscountAmount: 50,
     waivePackaging: false,
     waiveShipping: false,
-    isTestCoupon: false,
     isActive: true,
     timesUsed: 0,
   },
@@ -604,7 +622,6 @@ export const DEFAULT_COUPONS: CouponItem[] = [
     maxDiscountAmount: 200,
     waivePackaging: false,
     waiveShipping: false,
-    isTestCoupon: false,
     isActive: true,
     timesUsed: 0,
   },
@@ -618,7 +635,6 @@ export const DEFAULT_COUPONS: CouponItem[] = [
     maxDiscountAmount: 100,
     waivePackaging: false,
     waiveShipping: false,
-    isTestCoupon: false,
     isActive: true,
     timesUsed: 0,
   },
@@ -632,35 +648,6 @@ export const DEFAULT_COUPONS: CouponItem[] = [
     maxDiscountAmount: 50,
     waivePackaging: false,
     waiveShipping: false,
-    isTestCoupon: false,
-    isActive: true,
-    timesUsed: 0,
-  },
-  {
-    id: 'cpn_razorpay1',
-    code: 'RAZORPAY1',
-    description: '₹1 live gateway verification test coupon',
-    discountType: 'token_1',
-    discountValue: 1,
-    minOrderAmount: 1,
-    maxDiscountAmount: null,
-    waivePackaging: true,
-    waiveShipping: true,
-    isTestCoupon: true,
-    isActive: true,
-    timesUsed: 0,
-  },
-  {
-    id: 'cpn_razorpaytest',
-    code: 'RAZORPAYTEST',
-    description: '100% internal testing waiver',
-    discountType: 'percentage',
-    discountValue: 100,
-    minOrderAmount: 0,
-    maxDiscountAmount: null,
-    waivePackaging: true,
-    waiveShipping: true,
-    isTestCoupon: true,
     isActive: true,
     timesUsed: 0,
   },
@@ -1433,6 +1420,31 @@ export async function saveCmsPageRecord(
   return record;
 }
 
+function normalizeSafeCoupon(raw: any, idx = 0): CouponItem {
+  const discountType: 'percentage' | 'flat' = raw?.discountType === 'flat' || raw?.discount_type === 'flat' ? 'flat' : 'percentage';
+  const rawVal = Math.max(0, Number(raw?.discountValue ?? raw?.discount_value ?? 0));
+  const discountValue = discountType === 'percentage' ? Math.min(90, rawVal) : rawVal;
+  const maxRaw = raw?.maxDiscountAmount ?? raw?.max_discount_amount;
+  const usageRaw = raw?.usageLimit ?? raw?.usage_limit;
+  return {
+    id: String(raw?.id || raw?.code || `cpn_${Date.now()}_${idx}`),
+    code: String(raw?.code || '').trim().toUpperCase(),
+    description: String(raw?.description || '').trim(),
+    discountType,
+    discountValue,
+    minOrderAmount: Math.max(0, Number(raw?.minOrderAmount ?? raw?.min_order_amount ?? 0)),
+    maxDiscountAmount: maxRaw != null && Number(maxRaw) > 0 ? Number(maxRaw) : null,
+    waivePackaging: Boolean(raw?.waivePackaging ?? raw?.waive_packaging),
+    waiveShipping: Boolean(raw?.waiveShipping ?? raw?.waive_shipping),
+    isActive: (raw?.isActive ?? raw?.is_active) !== false,
+    startDate: raw?.startDate || raw?.start_date || undefined,
+    expiryDate: raw?.expiryDate || raw?.expiry_date || undefined,
+    usageLimit: usageRaw != null && Number(usageRaw) > 0 ? Number(usageRaw) : null,
+    timesUsed: Math.max(0, Number(raw?.timesUsed ?? raw?.times_used ?? 0)),
+    createdAt: raw?.createdAt || raw?.created_at || new Date().toISOString(),
+  };
+}
+
 export async function loadCouponsList(reader: SupabaseClient): Promise<CouponItem[]> {
   try {
     const { data, error } = await reader
@@ -1440,29 +1452,20 @@ export async function loadCouponsList(reader: SupabaseClient): Promise<CouponIte
       .select('*')
       .order('created_at', { ascending: false });
     if (!error && Array.isArray(data) && data.length > 0) {
-      return data.map((row: any) => ({
-        id: String(row.id || row.code),
-        code: String(row.code || '').toUpperCase(),
-        description: row.description || '',
-        discountType: (row.discount_type || 'percentage') as CouponItem['discountType'],
-        discountValue: Number(row.discount_value ?? 0),
-        minOrderAmount: Number(row.min_order_amount ?? 0),
-        maxDiscountAmount: row.max_discount_amount != null ? Number(row.max_discount_amount) : null,
-        waivePackaging: Boolean(row.waive_packaging),
-        waiveShipping: Boolean(row.waive_shipping),
-        isTestCoupon: Boolean(row.is_test_coupon),
-        isActive: row.is_active !== false,
-        startDate: row.start_date || undefined,
-        expiryDate: row.expiry_date || undefined,
-        usageLimit: row.usage_limit != null ? Number(row.usage_limit) : null,
-        timesUsed: Number(row.times_used ?? 0),
-        createdAt: row.created_at,
-      }));
+      return data
+        .filter((row: any) => !isBlockedTestCoupon(row.code, row))
+        .map((row: any, idx: number) => normalizeSafeCoupon(row, idx))
+        .filter((c) => c.code.length > 0);
     }
   } catch {}
 
   const stored = await readSettingKey<CouponItem[] | null>(reader, 'coupons_v1', null);
-  if (Array.isArray(stored) && stored.length > 0) return stored;
+  if (Array.isArray(stored) && stored.length > 0) {
+    return stored
+      .filter((c: any) => !isBlockedTestCoupon(c?.code, c))
+      .map((c: any, idx: number) => normalizeSafeCoupon(c, idx))
+      .filter((c) => c.code.length > 0);
+  }
   return DEFAULT_COUPONS;
 }
 
@@ -1470,21 +1473,10 @@ export async function saveCouponsList(
   writer: SupabaseClient,
   coupons: CouponItem[]
 ): Promise<CouponItem[]> {
-  const clean = coupons.map((c, idx) => ({
-    ...c,
-    id: c.id || `cpn_${Date.now()}_${idx}`,
-    code: String(c.code || '').trim().toUpperCase(),
-    discountType: c.discountType || 'percentage',
-    discountValue: Math.max(0, Number(c.discountValue || 0)),
-    minOrderAmount: Math.max(0, Number(c.minOrderAmount || 0)),
-    maxDiscountAmount: c.maxDiscountAmount != null && Number(c.maxDiscountAmount) > 0 ? Number(c.maxDiscountAmount) : null,
-    waivePackaging: Boolean(c.waivePackaging),
-    waiveShipping: Boolean(c.waiveShipping),
-    isTestCoupon: Boolean(c.isTestCoupon),
-    isActive: c.isActive !== false,
-    timesUsed: Number(c.timesUsed || 0),
-    createdAt: c.createdAt || new Date().toISOString(),
-  })).filter((c) => c.code.length > 0);
+  const clean = coupons
+    .filter((c: any) => !isBlockedTestCoupon(c?.code, c))
+    .map((c, idx) => normalizeSafeCoupon(c, idx))
+    .filter((c) => c.code.length > 0);
 
   try {
     const { error: checkErr } = await writer.from('coupons').select('code').limit(1);
@@ -1502,7 +1494,7 @@ export async function saveCouponsList(
               max_discount_amount: c.maxDiscountAmount,
               waive_packaging: c.waivePackaging,
               waive_shipping: c.waiveShipping,
-              is_test_coupon: c.isTestCoupon,
+              is_test_coupon: false,
               is_active: c.isActive,
               start_date: c.startDate || null,
               expiry_date: c.expiryDate || null,
@@ -1515,8 +1507,65 @@ export async function saveCouponsList(
     }
   } catch {}
 
-  await writeSettingKey(writer, 'coupons_v1', clean, 'Promotional coupons & test offers');
+  await writeSettingKey(writer, 'coupons_v1', clean, 'Promotional coupons');
   return clean;
+}
+
+export async function purgeBlockedTestCoupons(writer: SupabaseClient): Promise<void> {
+  const blockedCodes = Array.from(BLOCKED_TEST_COUPON_CODES);
+  try {
+    await writer.from('coupons').delete().in('code', blockedCodes);
+    await writer.from('coupons').delete().eq('is_test_coupon', true);
+    await writer.from('coupons').delete().eq('discount_type', 'token_1');
+  } catch {}
+
+  try {
+    const stored = await readSettingKey<any[] | null>(writer, 'coupons_v1', null);
+    if (Array.isArray(stored)) {
+      const filtered = stored
+        .filter((c) => !isBlockedTestCoupon(c?.code, c))
+        .map((c, idx) => normalizeSafeCoupon(c, idx));
+      if (filtered.length !== stored.length) {
+        await writeSettingKey(writer, 'coupons_v1', filtered, 'Promotional coupons');
+      }
+    }
+  } catch {}
+}
+
+export async function incrementCouponUsage(writer: SupabaseClient, rawCode: string): Promise<void> {
+  const cleanCode = String(rawCode || '').trim().toUpperCase();
+  if (!cleanCode || isBlockedTestCoupon(cleanCode)) return;
+
+  try {
+    const { data: row } = await writer
+      .from('coupons')
+      .select('code, times_used')
+      .eq('code', cleanCode)
+      .maybeSingle();
+    if (row) {
+      await writer
+        .from('coupons')
+        .update({ times_used: Number(row.times_used || 0) + 1 })
+        .eq('code', cleanCode);
+    }
+  } catch {}
+
+  try {
+    const stored = await readSettingKey<CouponItem[] | null>(writer, 'coupons_v1', null);
+    if (Array.isArray(stored)) {
+      let changed = false;
+      const updated = stored.map((c) => {
+        if (String(c.code || '').toUpperCase() === cleanCode) {
+          changed = true;
+          return { ...c, timesUsed: Number(c.timesUsed || 0) + 1 };
+        }
+        return c;
+      });
+      if (changed) {
+        await writeSettingKey(writer, 'coupons_v1', updated, 'Promotional coupons');
+      }
+    }
+  } catch {}
 }
 
 export async function loadMediaAssets(reader: SupabaseClient): Promise<MediaAssetItem[]> {
@@ -1704,28 +1753,17 @@ export function evaluateDynamicCoupon(
     return { valid: false, code: '', discountAmount: 0, message: 'Coupon code is required.' };
   }
 
-  // Match against active coupons list first (supports aliases RAZORPAYTEST/TEST100/FREE100 & TEST1)
-  let match = coupons.find((c) => String(c.code || '').toUpperCase() === clean);
-  if (!match && (clean === 'TEST100' || clean === 'FREE100')) {
-    match = coupons.find((c) => c.code === 'RAZORPAYTEST');
+  if (!Number.isFinite(subtotal) || subtotal <= 0) {
+    return { valid: false, code: clean, discountAmount: 0, message: 'Cart subtotal must be greater than ₹0.' };
   }
-  if (!match && clean === 'TEST1') {
-    match = coupons.find((c) => c.code === 'RAZORPAY1');
+
+  if (isBlockedTestCoupon(clean)) {
+    return { valid: false, code: clean, discountAmount: 0, message: 'Invalid or expired coupon code.' };
   }
-  if (!match && (clean === 'ARTISAN10')) {
-    match = coupons.find((c) => c.code === 'MAKER10');
-  }
-  if (!match && (clean === 'CREATORCRAFT' || clean === 'CAMPUSCRAFT')) {
-    match = {
-      id: 'alias_creatorcraft',
-      code: clean,
-      discountType: 'percentage',
-      discountValue: 15,
-      minOrderAmount: 499,
-      maxDiscountAmount: 150,
-      isActive: true,
-    };
-  }
+
+  const match = coupons.find(
+    (c) => String(c.code || '').toUpperCase() === clean && !isBlockedTestCoupon(c.code, c)
+  );
 
   if (!match) {
     return {
@@ -1766,17 +1804,21 @@ export function evaluateDynamicCoupon(
   }
 
   let discountAmount = 0;
-  if (match.discountType === 'token_1') {
-    discountAmount = Math.max(0, subtotal - 1);
-  } else if (match.discountType === 'flat') {
-    discountAmount = Math.min(subtotal, Math.round(match.discountValue));
-  } else {
-    discountAmount = Math.round(subtotal * (match.discountValue / 100));
+  if (match.discountType === 'flat') {
+    discountAmount = Math.max(0, Math.round(match.discountValue));
     if (match.maxDiscountAmount != null && match.maxDiscountAmount > 0) {
       discountAmount = Math.min(discountAmount, match.maxDiscountAmount);
     }
-    discountAmount = Math.min(subtotal, discountAmount);
+  } else {
+    const safePct = Math.min(90, Math.max(0, Number(match.discountValue || 0)));
+    discountAmount = Math.round(subtotal * (safePct / 100));
+    if (match.maxDiscountAmount != null && match.maxDiscountAmount > 0) {
+      discountAmount = Math.min(discountAmount, match.maxDiscountAmount);
+    }
   }
+
+  // Strictly leave at least ₹1 on items subtotal so discounts can never create a ₹0 payment bypass
+  discountAmount = Math.min(discountAmount, Math.max(0, Math.floor(subtotal) - 1));
 
   return {
     valid: true,

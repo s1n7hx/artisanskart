@@ -454,6 +454,8 @@ export interface CouponValidationResult {
   isValid: boolean;
   code: string;
   discountAmount: number;
+  waivedPackaging?: boolean;
+  waivedShipping?: boolean;
   message: string;
 }
 
@@ -469,166 +471,31 @@ export async function validateCouponCodeAsync(code: string, subtotal: number): P
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code: clean, subtotal }),
     });
+    const data = await res.json().catch(() => ({}));
     if (res.ok) {
-      const data = await res.json();
       return {
         isValid: Boolean(data.valid),
         code: clean,
-        discountAmount: data.discountAmount || 0,
+        discountAmount: Math.max(0, Number(data.discountAmount || 0)),
+        waivedPackaging: Boolean(data.waivedPackaging),
+        waivedShipping: Boolean(data.waivedShipping),
         message: data.message || '',
       };
     }
-  } catch {}
-
-  // Fallback to local evaluation
-  return validateCouponCode(code, subtotal);
-}
-
-export function validateCouponCode(code: string, subtotal: number): CouponValidationResult {
-  const clean = code.trim().toUpperCase();
-  if (!clean) {
-    return { isValid: false, code: '', discountAmount: 0, message: '' };
-  }
-
-  if (clean === 'RAZORPAYTEST' || clean === 'TEST100' || clean === 'FREE100') {
     return {
-      isValid: true,
+      isValid: false,
       code: clean,
-      discountAmount: subtotal,
-      message: `100% Testing Offer applied (₹${subtotal} saved)! Products, packaging, and shipping are 100% free for testing.`,
+      discountAmount: 0,
+      message: data.message || data.error || 'Could not validate coupon code.',
+    };
+  } catch {
+    return {
+      isValid: false,
+      code: clean,
+      discountAmount: 0,
+      message: 'Unable to verify coupon right now. Please try again.',
     };
   }
-
-  if (clean === 'RAZORPAY1' || clean === 'TEST1') {
-    const discount = Math.max(0, subtotal - 1);
-    return {
-      isValid: true,
-      code: clean,
-      discountAmount: discount,
-      message: 'Razorpay Gateway ₹1 Test Mode applied! Products discounted to ₹1 token charge, packaging & shipping waived.',
-    };
-  }
-
-  if (clean === 'WELCOME10') {
-    const minOrder = 499;
-    if (subtotal < minOrder) {
-      return {
-        isValid: false,
-        code: clean,
-        discountAmount: 0,
-        message: `WELCOME10 requires a minimum order of ₹${minOrder}. Current: ₹${subtotal}.`,
-      };
-    }
-    const discount = Math.min(100, Math.round(subtotal * 0.1));
-    return {
-      isValid: true,
-      code: clean,
-      discountAmount: discount,
-      message: `10% welcome discount applied (₹${discount} saved)!`,
-    };
-  }
-
-  if (clean === 'CREATOR50') {
-    const minOrder = 399;
-    if (subtotal < minOrder) {
-      return {
-        isValid: false,
-        code: clean,
-        discountAmount: 0,
-        message: `CREATOR50 requires a minimum order of ₹${minOrder}. Current: ₹${subtotal}.`,
-      };
-    }
-    const discount = Math.min(50, subtotal);
-    return {
-      isValid: true,
-      code: clean,
-      discountAmount: discount,
-      message: `₹50 creator support discount applied!`,
-    };
-  }
-
-  if (clean === 'HANDMADE15') {
-    const minOrder = 999;
-    if (subtotal < minOrder) {
-      return {
-        isValid: false,
-        code: clean,
-        discountAmount: 0,
-        message: `HANDMADE15 requires a minimum order of ₹${minOrder}. Current: ₹${subtotal}.`,
-      };
-    }
-    const discount = Math.min(200, Math.round(subtotal * 0.15));
-    return {
-      isValid: true,
-      code: clean,
-      discountAmount: discount,
-      message: `15% Handmade Patron discount applied (₹${discount} saved)!`,
-    };
-  }
-
-  if (clean === 'MAKER10' || clean === 'ARTISAN10') {
-    const minOrder = 299;
-    if (subtotal < minOrder) {
-      return {
-        isValid: false,
-        code: clean,
-        discountAmount: 0,
-        message: `${clean} requires a minimum order of ₹${minOrder}. Current: ₹${subtotal}.`,
-      };
-    }
-    const discount = Math.min(100, Math.round(subtotal * 0.1));
-    return {
-      isValid: true,
-      code: clean,
-      discountAmount: discount,
-      message: `10% Independent Maker discount applied (₹${discount} saved)!`,
-    };
-  }
-
-  if (clean === 'FIRSTCRAFT') {
-    const minOrder = 349;
-    if (subtotal < minOrder) {
-      return {
-        isValid: false,
-        code: clean,
-        discountAmount: 0,
-        message: `FIRSTCRAFT requires a minimum order of ₹${minOrder}. Current: ₹${subtotal}.`,
-      };
-    }
-    const discount = Math.min(50, subtotal);
-    return {
-      isValid: true,
-      code: clean,
-      discountAmount: discount,
-      message: `₹50 First craft promotion applied!`,
-    };
-  }
-
-  if (clean === 'STUDIOCRAFT') {
-    const minOrder = 499;
-    if (subtotal < minOrder) {
-      return {
-        isValid: false,
-        code: clean,
-        discountAmount: 0,
-        message: `STUDIOCRAFT requires a minimum order of ₹${minOrder}. Current: ₹${subtotal}.`,
-      };
-    }
-    const discount = Math.min(150, Math.round(subtotal * 0.15));
-    return {
-      isValid: true,
-      code: clean,
-      discountAmount: discount,
-      message: `15% Studio Craft discount applied (₹${discount} saved)!`,
-    };
-  }
-
-  return {
-    isValid: false,
-    code: clean,
-    discountAmount: 0,
-    message: 'Invalid or expired coupon code. Available offers: WELCOME10 (min ₹499), CREATOR50 (min ₹399), MAKER10 (min ₹299).',
-  };
 }
 
 // -------------------------------------------------------------
@@ -865,7 +732,15 @@ export function mapSupabaseOrderRowToOrder(d: any): Order {
     customerEmail: d?.customer_email || undefined,
     customerPhone: d?.customer_phone || '',
     shippingAddress: rawAddress,
-    paymentStatus: (d?.payment_status || meta.paymentStatus || (d?.status === 'cancelled' ? 'failed' : 'paid')) as PaymentStatus,
+    paymentStatus: (d?.payment_status ||
+      meta.paymentStatus ||
+      (d?.status === 'cancelled'
+        ? 'failed'
+        : ['accepted', 'in_production', 'quality_check', 'ready_to_pack', 'packed', 'ready_to_ship', 'shipment_booked', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered', 'completed', 'ready'].includes(
+            String(d?.status || '').toLowerCase()
+          )
+        ? 'paid'
+        : 'pending')) as PaymentStatus,
     paymentMethod: (d?.payment_method || meta.paymentMethod || 'razorpay') as PaymentMethod,
     paymentGatewayOrderId: d?.payment_gateway_order_id || meta.paymentGatewayOrderId || undefined,
     paymentGatewayPaymentId: d?.payment_gateway_payment_id || meta.paymentGatewayPaymentId || undefined,
@@ -940,10 +815,10 @@ export async function createOrderRecord(orderData: Partial<Order>): Promise<Orde
     customerEmail: orderData.customerEmail,
     customerPhone: orderData.customerPhone || '',
     shippingAddress: orderData.shippingAddress,
-    paymentStatus: (orderData.paymentStatus || 'paid') as PaymentStatus,
-    paymentMethod: (orderData.paymentMethod || 'razorpay') as PaymentMethod,
-    paymentGatewayOrderId: orderData.paymentGatewayOrderId,
-    paymentGatewayPaymentId: orderData.paymentGatewayPaymentId,
+    paymentStatus: 'pending' as PaymentStatus,
+    paymentMethod: 'razorpay' as PaymentMethod,
+    paymentGatewayOrderId: undefined,
+    paymentGatewayPaymentId: undefined,
     trackingAwb: orderData.trackingAwb || `NP-${Math.floor(100000 + Math.random() * 900000)}`,
     courierName: orderData.courierName || 'NimbusPost Express Partner',
     createdAt: new Date().toISOString(),
@@ -957,10 +832,10 @@ export async function createOrderRecord(orderData: Partial<Order>): Promise<Orde
         id: `init_${Date.now()}`,
         orderId: Date.now(),
         fromStatus: undefined,
-        toStatus: (orderData.status || 'awaiting_maker_acceptance') as OrderStatus,
+        toStatus: 'order_placed' as OrderStatus,
         actorName: orderData.customerName || 'Customer',
         actorRole: 'customer',
-        note: 'Order placed by customer and routed to maker studio',
+        note: 'Order initialized awaiting payment verification',
         createdAt: new Date().toISOString(),
       },
     ],
@@ -968,9 +843,14 @@ export async function createOrderRecord(orderData: Partial<Order>): Promise<Orde
 
   // Authoritative persistence via backend service-role endpoint (computes maker_share_amount & inserts orders + order_items)
   try {
+    const sessionRes = await supabase.auth.getSession().catch(() => null);
+    const token = sessionRes?.data?.session?.access_token;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
     const serverRes = await fetch('/api/orders', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(fullOrder),
     });
     const serverData = await serverRes.json().catch(() => ({}));
@@ -1072,7 +952,7 @@ export async function updateOrderStatusWithLifecycle(params: {
 export interface IntegrationConfigStatus {
   razorpay: {
     isConfigured: boolean;
-    mode: 'live' | 'test_gateway';
+    mode: 'live' | 'unconfigured';
     credentialsPresent: { keyId: boolean; keySecret: boolean };
     description: string;
   };
@@ -1087,14 +967,14 @@ export function checkIntegrationsConfigStatus(): IntegrationConfigStatus {
   return {
     razorpay: {
       isConfigured: rzConfigured,
-      mode: rzConfigured ? 'live' : 'test_gateway',
+      mode: rzConfigured ? 'live' : 'unconfigured',
       credentialsPresent: {
         keyId: Boolean(razorpayKey),
         keySecret: Boolean(razorpaySecret),
       },
       description: rzConfigured
-        ? 'Connected to live Razorpay gateway'
-        : 'Running in safe Indian test payment gateway (UPI, QR, NetBanking & Cards simulation). To activate live charges, configure RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.',
+        ? 'Connected to verified Razorpay gateway'
+        : 'Razorpay credentials require server configuration.',
     },
   };
 }

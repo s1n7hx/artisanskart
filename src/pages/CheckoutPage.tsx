@@ -34,8 +34,9 @@ import {
   fetchCustomerAddresses,
   saveCustomerAddress,
   createOrderRecord,
-  validateCouponCode,
   validateCouponCodeAsync,
+  getStoredOrders,
+  saveStoredOrders,
   findProductBySlugOrId,
   lookupPostalPincode,
   checkCourierAvailability,
@@ -346,15 +347,17 @@ export const CheckoutPage: React.FC = () => {
   const FIXED_PACKAGING_FEE = Number(websiteSettings?.packagingFee ?? 30);
   const FREE_SHIPPING_THRESHOLD = Number(websiteSettings?.freeShippingThreshold ?? 499);
   const STANDARD_SHIPPING_FEE = Number(websiteSettings?.shippingFee ?? 49);
-  const isTestCoupon = ['RAZORPAYTEST', 'TEST100', 'FREE100', 'RAZORPAY1', 'TEST1'].includes(appliedCoupon);
-  const packagingFee = isTestCoupon || couponWaivesPackaging ? 0 : FIXED_PACKAGING_FEE;
+  const packagingFee = couponWaivesPackaging ? 0 : FIXED_PACKAGING_FEE;
   const isFreeDelivery = itemsSubtotal >= FREE_SHIPPING_THRESHOLD;
   const calculatedShipping = isFreeDelivery ? 0 : (shippingFee > 0 ? shippingFee : STANDARD_SHIPPING_FEE);
-  const effectiveShippingFee = isTestCoupon || couponWaivesShipping ? 0 : calculatedShipping;
-  const grandTotal = Math.max(0, itemsSubtotal + packagingFee + effectiveShippingFee - couponDiscount);
+  const effectiveShippingFee = couponWaivesShipping ? 0 : calculatedShipping;
+  const grandTotal =
+    itemsSubtotal > 0
+      ? Math.max(1, itemsSubtotal + packagingFee + effectiveShippingFee - couponDiscount)
+      : 0;
   const formatINR = (n: number) => `${currencySymbol}${Math.round(n).toLocaleString('en-IN')}`;
 
-  // Dynamic server-backed coupon handling (supports Supabase CMS coupons & fallback test coupons)
+  // Server-authoritative coupon handling (Supabase CMS promotional coupons only)
   const applyCouponByCode = async (rawCode: string) => {
     const clean = rawCode.trim();
     if (!clean) return;
@@ -362,8 +365,8 @@ export const CheckoutPage: React.FC = () => {
     if (result.isValid) {
       setAppliedCoupon(result.code);
       setCouponDiscount(result.discountAmount);
-      setCouponWaivesPackaging(Boolean((result as any).waivePackaging));
-      setCouponWaivesShipping(Boolean((result as any).waiveShipping));
+      setCouponWaivesPackaging(Boolean(result.waivedPackaging));
+      setCouponWaivesShipping(Boolean(result.waivedShipping));
       showToast(result.message, 'tag');
     } else {
       showToast(result.message || 'Invalid coupon code', 'alert-circle');
@@ -384,7 +387,7 @@ export const CheckoutPage: React.FC = () => {
     showToast('Coupon removed.', 'tag');
   };
 
-  // Dynamically re-evaluate applied coupon if itemsSubtotal changes
+  // Re-evaluate applied coupon on the server if itemsSubtotal changes
   useEffect(() => {
     let active = true;
     if (appliedCoupon && itemsSubtotal > 0) {
@@ -393,8 +396,8 @@ export const CheckoutPage: React.FC = () => {
           if (!active) return;
           if (result.isValid) {
             setCouponDiscount(result.discountAmount);
-            setCouponWaivesPackaging(Boolean((result as any).waivePackaging));
-            setCouponWaivesShipping(Boolean((result as any).waiveShipping));
+            setCouponWaivesPackaging(Boolean(result.waivedPackaging));
+            setCouponWaivesShipping(Boolean(result.waivedShipping));
           } else {
             setAppliedCoupon('');
             setCouponDiscount(0);
@@ -405,8 +408,10 @@ export const CheckoutPage: React.FC = () => {
         })
         .catch(() => {
           if (!active) return;
-          const fallback = validateCouponCode(appliedCoupon, itemsSubtotal);
-          if (fallback.isValid) setCouponDiscount(fallback.discountAmount);
+          setAppliedCoupon('');
+          setCouponDiscount(0);
+          setCouponWaivesPackaging(false);
+          setCouponWaivesShipping(false);
         });
     } else if (itemsSubtotal === 0) {
       setCouponDiscount(0);
@@ -467,7 +472,16 @@ export const CheckoutPage: React.FC = () => {
       });
 
       const validatedData = await validateRes.json().catch(() => ({}));
-      const verifiedTotal = validatedData.totalAmount !== undefined ? validatedData.totalAmount : grandTotal;
+      if (!validateRes.ok || !validatedData.valid || !Number.isFinite(Number(validatedData.totalAmount)) || Number(validatedData.totalAmount) < 1) {
+        throw new Error(validatedData.error || 'Could not verify order pricing on server. Please refresh and try again.');
+      }
+
+      const verifiedTotal = Number(validatedData.totalAmount);
+      const serverItemsTotal = Number(validatedData.itemsTotal ?? itemsSubtotal);
+      const serverPackagingFee = Number(validatedData.packagingFee ?? packagingFee);
+      const serverShippingFee = Number(validatedData.shippingFee ?? effectiveShippingFee);
+      const serverDiscount = Number(validatedData.discountAmount ?? 0);
+      const serverCouponCode = validatedData.couponApplied || undefined;
       const authoritativePercent = Number(validatedData.makerEarningPercent || makerEarningPercent || 65);
 
       // 2. Prepare Customer Address object
@@ -517,48 +531,8 @@ export const CheckoutPage: React.FC = () => {
       const orderNum = `AK-2026-${Math.floor(10000 + Math.random() * 90000)}`;
       const awb = `NP-${Math.floor(100000 + Math.random() * 900000)}`;
 
-      // Zero-Payable / 100% Free Promotional Test Flow (₹0 total)
-      if (verifiedTotal === 0) {
-        const freeOrderRecord = await createOrderRecord({
-          orderNumber: orderNum,
-          customerId: currentUser?.id,
-          customerName: fullName.trim(),
-          customerEmail: email.trim(),
-          customerPhone: phone.trim(),
-          shippingAddress: shippingAddressObj,
-          amount: 0,
-          itemsTotal: itemsSubtotal,
-          packagingFee: 0,
-          shippingFee: 0,
-          discountAmount: couponDiscount,
-          couponCode: appliedCoupon || undefined,
-          makerEarningPercent: authoritativePercent,
-          makerShareAmount: calculatedMakerShareAmount,
-          makerShares: validatedData.makerShares,
-          status: 'awaiting_maker_acceptance',
-          paymentStatus: 'paid',
-          paymentMethod: 'test_gateway',
-          trackingAwb: awb,
-          courierName: courierResult?.courierName || (courierResult?.serviceable ? 'NimbusPost Express Partner' : 'Standard Hub Dispatch'),
-          items: orderItemSnapshots,
-          makerId: checkoutItems[0]?.product?.makerId,
-          makerName: checkoutItems[0]?.product?.maker,
-          pickupPincode: checkoutItems[0]?.product?.pickupPincode || '110016',
-        });
-
-        setCompletedOrderNumber(orderNum);
-        setCompletedTrackingAwb(awb);
-        setCompletedOrderSnapshot(freeOrderRecord);
-        confirmCheckout();
-        setIsProcessing(false);
-        setOrderComplete(true);
-        showToast('100% Test Discount applied! Order confirmed.', 'check-circle');
-        navigate(`/order-confirmation/${orderNum}`);
-        return;
-      }
-
-      // Razorpay Prepaid Payment Flow
-      // Pre-persist order in database before launching payment gateway to prevent zombie payments
+      // Razorpay Prepaid Payment Flow (Mandatory verified online payment)
+      // Pre-persist order as pending before launching Razorpay gateway
       const initialPrepaidOrder = await createOrderRecord({
         orderNumber: orderNum,
         customerId: currentUser?.id,
@@ -567,11 +541,11 @@ export const CheckoutPage: React.FC = () => {
         customerPhone: phone.trim(),
         shippingAddress: shippingAddressObj,
         amount: verifiedTotal,
-        itemsTotal: itemsSubtotal,
-        packagingFee,
-        shippingFee: effectiveShippingFee,
-        discountAmount: couponDiscount,
-        couponCode: appliedCoupon || undefined,
+        itemsTotal: serverItemsTotal,
+        packagingFee: serverPackagingFee,
+        shippingFee: serverShippingFee,
+        discountAmount: serverDiscount,
+        couponCode: serverCouponCode,
         makerEarningPercent: authoritativePercent,
         makerShareAmount: calculatedMakerShareAmount,
         makerShares: validatedData.makerShares,
@@ -605,8 +579,8 @@ export const CheckoutPage: React.FC = () => {
           imageUrl: ci.product?.image,
           weightKg: ci.product?.weightKg || 0.5,
         })),
-        couponCode: appliedCoupon,
-        shippingFee: effectiveShippingFee,
+        couponCode: serverCouponCode || '',
+        shippingFee: serverShippingFee,
         userEmail: currentUser?.email,
         userRole: userRole,
         description: `ArtisansKart Order #${orderNum} for ${checkoutItems.reduce((s, c) => s + c.qty, 0)} handcrafted creations`,
@@ -614,21 +588,23 @@ export const CheckoutPage: React.FC = () => {
           order_number: orderNum,
         },
         onSuccess: async (payRes) => {
-          const updatedAwb = `NP-${payRes.razorpayPaymentId.slice(-6).toUpperCase()}`;
-
-          const confirmedRecord = await createOrderRecord({
+          const confirmedRecord = payRes.order || {
             ...initialPrepaidOrder,
-            orderNumber: orderNum,
-            customerId: currentUser?.id,
             paymentStatus: 'paid',
             paymentGatewayOrderId: payRes.razorpayOrderId,
             paymentGatewayPaymentId: payRes.razorpayPaymentId,
             status: 'awaiting_maker_acceptance',
-            trackingAwb: updatedAwb,
-          });
+          };
+          const resolvedAwb = confirmedRecord.trackingAwb || `NP-${payRes.razorpayPaymentId.slice(-6).toUpperCase()}`;
+
+          const existingLocal = getStoredOrders();
+          saveStoredOrders([
+            confirmedRecord,
+            ...existingLocal.filter((o) => o.orderNumber !== orderNum),
+          ]);
 
           setCompletedOrderNumber(orderNum);
-          setCompletedTrackingAwb(updatedAwb);
+          setCompletedTrackingAwb(resolvedAwb);
           setCompletedOrderSnapshot(confirmedRecord);
           confirmCheckout();
           setIsProcessing(false);
@@ -1288,7 +1264,7 @@ export const CheckoutPage: React.FC = () => {
                       type="text"
                       value={couponInput}
                       onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                      placeholder="Coupon code (e.g. RAZORPAYTEST)"
+                      placeholder="Enter promotional coupon code"
                       className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-[#C85A32]"
                     />
                     <button
@@ -1297,31 +1273,6 @@ export const CheckoutPage: React.FC = () => {
                       className="px-4 py-2 text-xs font-bold rounded-xl bg-slate-900 text-white hover:bg-slate-800 transition cursor-pointer"
                     >
                       Apply
-                    </button>
-                  </div>
-                  <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500">
-                    <span className="font-semibold text-slate-400">Testing Coupon:</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCouponInput('RAZORPAYTEST');
-                        applyCouponByCode('RAZORPAYTEST');
-                      }}
-                      className="px-2 py-0.5 rounded-md bg-[#C85A32]/10 text-[#C85A32] font-mono font-bold hover:bg-[#C85A32]/20 transition cursor-pointer"
-                      title="Apply 100% discount for testing"
-                    >
-                      RAZORPAYTEST (100% OFF)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCouponInput('RAZORPAY1');
-                        applyCouponByCode('RAZORPAY1');
-                      }}
-                      className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono font-bold hover:bg-slate-200 transition cursor-pointer"
-                      title="Apply ₹1 token charge for Razorpay gateway testing"
-                    >
-                      RAZORPAY1 (₹1 Gateway Test)
                     </button>
                   </div>
                 </div>
@@ -1356,10 +1307,10 @@ export const CheckoutPage: React.FC = () => {
               <div className="flex items-center justify-between">
                 <span>Delivery &amp; Courier Fee</span>
                 <span className="font-bold text-slate-900">
-                  {shippingFee === 0 ? (
+                  {effectiveShippingFee === 0 ? (
                     <span className="text-emerald-700 font-semibold">FREE</span>
                   ) : (
-                    formatINR(shippingFee)
+                    formatINR(effectiveShippingFee)
                   )}
                 </span>
               </div>
@@ -1385,11 +1336,6 @@ export const CheckoutPage: React.FC = () => {
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
                   <span>Processing Secure Order...</span>
-                </>
-              ) : grandTotal === 0 ? (
-                <>
-                  <Sparkles className="w-4 h-4" />
-                  <span>Confirm 100% Free Test Order (₹0)</span>
                 </>
               ) : (
                 <>

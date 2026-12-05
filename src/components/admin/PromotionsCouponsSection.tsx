@@ -26,7 +26,6 @@ const EMPTY_COUPON: Partial<CouponItem> = {
   maxDiscountAmount: 200,
   waivePackaging: false,
   waiveShipping: false,
-  isTestCoupon: false,
   isActive: true,
   usageLimit: null,
   startDate: '',
@@ -63,33 +62,46 @@ export const PromotionsCouponsSection: React.FC<PromotionsCouponsSectionProps> =
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editing?.code?.trim()) {
+    const cleanCode = editing?.code?.trim().toUpperCase() || '';
+    if (!cleanCode) {
       showToast('Coupon code is required.', 'alert-circle');
       return;
     }
+    const discountType = editing?.discountType === 'flat' ? 'flat' : 'percentage';
+    const discountValue = Number(editing?.discountValue || 0);
+    if (discountType === 'percentage' && (discountValue <= 0 || discountValue > 90)) {
+      showToast('Percentage discount must be between 1% and 90%.', 'alert-circle');
+      return;
+    }
+    if (discountType === 'flat' && discountValue <= 0) {
+      showToast('Flat discount amount must be greater than ₹0.', 'alert-circle');
+      return;
+    }
+
     setSaving(true);
     try {
       const updated = await saveCouponAction({
         action: 'upsert',
-        id: editing.id,
+        id: editing?.id,
         coupon: {
           ...editing,
-          code: editing.code.trim().toUpperCase(),
-          discountValue: Number(editing.discountValue || 0),
-          minOrderAmount: Number(editing.minOrderAmount || 0),
+          code: cleanCode,
+          discountType,
+          discountValue,
+          minOrderAmount: Math.max(0, Number(editing?.minOrderAmount || 0)),
           maxDiscountAmount:
-            editing.maxDiscountAmount === undefined || editing.maxDiscountAmount === null || editing.maxDiscountAmount === ('' as any)
+            editing?.maxDiscountAmount === undefined || editing?.maxDiscountAmount === null || editing?.maxDiscountAmount === ('' as any)
               ? null
               : Number(editing.maxDiscountAmount),
           usageLimit:
-            editing.usageLimit === undefined || editing.usageLimit === null || editing.usageLimit === ('' as any)
+            editing?.usageLimit === undefined || editing?.usageLimit === null || editing?.usageLimit === ('' as any)
               ? null
               : Number(editing.usageLimit),
         },
       });
       setCoupons(updated);
       setEditing(null);
-      showToast(`Saved coupon ${editing.code.trim().toUpperCase()}!`, 'sparkles');
+      showToast(`Saved coupon ${cleanCode}!`, 'sparkles');
     } catch (err: any) {
       showToast(err.message || 'Failed to save coupon.', 'alert-circle');
     } finally {
@@ -135,7 +147,7 @@ export const PromotionsCouponsSection: React.FC<PromotionsCouponsSectionProps> =
             Promotions &amp; Discount Coupons ({coupons.length})
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Create percentage, flat, fee-waiver, or ₹1 payment test vouchers synced directly with server checkout verification.
+            Create percentage, flat, or fee-waiver promotional vouchers synced directly with server checkout verification.
           </p>
         </div>
 
@@ -206,7 +218,6 @@ export const PromotionsCouponsSection: React.FC<PromotionsCouponsSectionProps> =
               >
                 <option value="percentage">Percentage (%)</option>
                 <option value="flat">Flat Amount ({currencySymbol})</option>
-                <option value="token_1">₹1 Razorpay Test Token</option>
               </select>
             </div>
             <div>
@@ -323,15 +334,6 @@ export const PromotionsCouponsSection: React.FC<PromotionsCouponsSectionProps> =
               />
               <span>Waive Packaging Fee</span>
             </label>
-            <label className="inline-flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={Boolean(editing.isTestCoupon)}
-                onChange={(e) => setEditing({ ...editing, isTestCoupon: e.target.checked })}
-                className="accent-amber-600"
-              />
-              <span>Internal Test Coupon (Hidden from Public)</span>
-            </label>
           </div>
 
           <div className="flex justify-end gap-2">
@@ -366,17 +368,10 @@ export const PromotionsCouponsSection: React.FC<PromotionsCouponsSectionProps> =
                 >
                   {c.isActive ? 'Active' : 'Paused'}
                 </span>
-                {c.isTestCoupon && (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                    Test Only
-                  </span>
-                )}
               </div>
               <p className="text-xs font-bold text-[#C85A32]">
                 {c.discountType === 'percentage'
                   ? `${c.discountValue}% OFF`
-                  : c.discountType === 'token_1'
-                  ? '₹1 Test Checkout'
                   : `${currencySymbol}${c.discountValue} Flat OFF`}
                 {c.minOrderAmount > 0 ? ` · Min order ${currencySymbol}${c.minOrderAmount}` : ''}
               </p>

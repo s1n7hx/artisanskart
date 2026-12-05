@@ -165,7 +165,7 @@ export const PolicyPage: React.FC<PolicyPageProps> = ({ type }) => {
         },
         {
           h: '3. Orders, Payments & Verification',
-          body: `Orders are confirmed only after cryptographic Razorpay payment verification (or eligible 100% test/promotional checkout validation) and database persistence. ${siteName} reserves the right to cancel suspicious or price-tampered orders.`,
+          body: `Orders are confirmed only after cryptographic Razorpay payment verification and database persistence. ${siteName} reserves the right to cancel suspicious or price-tampered orders.`,
         },
         {
           h: '4. Intellectual Property',

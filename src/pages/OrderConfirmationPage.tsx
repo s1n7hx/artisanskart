@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { Order } from '../types';
 import { OrderTimeline } from '../components/OrderTimeline';
-import { getStoredOrders, mapSupabaseOrderRowToOrder } from '../services/ecommerce';
+import { getStoredOrders } from '../services/ecommerce';
 import { supabase } from '../services/supabase';
 import { SEO } from '../components/SEO';
 
@@ -58,28 +58,7 @@ export const OrderConfirmationPage: React.FC = () => {
         }
       }
 
-      // 2. Query Supabase directly using verified columns only
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(cleanRef);
-      let query = supabase.from('orders').select(`
-          *,
-          order_items (*)
-        `);
-
-      if (isUuid) {
-        query = query.or(`id.eq.${cleanRef},order_number.ilike.${cleanRef}`);
-      } else {
-        query = query.ilike('order_number', cleanRef);
-      }
-
-      const { data: dbOrders, error: dbErr } = await query;
-
-      if (!dbErr && dbOrders && dbOrders.length > 0) {
-        setOrder(mapSupabaseOrderRowToOrder(dbOrders[0]));
-        setIsLoading(false);
-        return;
-      }
-
-      // 3. Check local storage fallback
+      // 2. Check local storage cache for freshly completed order
       const localOrders = getStoredOrders();
       const localMatch = localOrders.find(
         (o) =>
@@ -157,29 +136,50 @@ export const OrderConfirmationPage: React.FC = () => {
     );
   }
 
+  const isPaymentVerified = String(order.paymentStatus || '').toLowerCase() === 'paid';
+
   return (
     <div className="max-w-3xl mx-auto px-4 py-10 md:py-16 space-y-8">
       <SEO
-        title={`Order Confirmation #${order.orderNumber} | ArtisansKart`}
-        description={`Thank you for your order! Your purchase of ${order.product} has been placed and routed to independent artisans.`}
+        title={`Order ${isPaymentVerified ? 'Confirmation' : 'Status'} #${order.orderNumber} | ArtisansKart`}
+        description={`Order details for ${order.product} on ArtisansKart.`}
         canonicalPath={`/order-confirmation/${order.orderNumber}`}
         noIndex
       />
 
-      {/* Success Banner */}
+      {/* Status Banner */}
       <div className="text-center space-y-3">
-        <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto shadow-md">
-          <CheckCircle2 className="w-9 h-9" />
-        </div>
-        <span className="badge-sage text-xs px-3.5 py-1 rounded-full font-semibold uppercase tracking-wider inline-block">
-          Order Confirmed &amp; Dispatched to Studio Queue
-        </span>
-        <h1 className="text-3xl sm:text-4xl font-black text-[#1E293B]">
-          Thank You for Supporting Independent Artisans!
-        </h1>
-        <p className="text-slate-500 text-sm max-w-lg mx-auto">
-          Your order has been routed directly to the artisan creator. Crafting will begin as soon as the studio accepts the request.
-        </p>
+        {isPaymentVerified ? (
+          <>
+            <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto shadow-md">
+              <CheckCircle2 className="w-9 h-9" />
+            </div>
+            <span className="badge-sage text-xs px-3.5 py-1 rounded-full font-semibold uppercase tracking-wider inline-block">
+              Order Confirmed &amp; Dispatched to Studio Queue
+            </span>
+            <h1 className="text-3xl sm:text-4xl font-black text-[#1E293B]">
+              Thank You for Supporting Independent Artisans!
+            </h1>
+            <p className="text-slate-500 text-sm max-w-lg mx-auto">
+              Your payment is verified and your order has been routed directly to the artisan creator.
+            </p>
+          </>
+        ) : (
+          <>
+            <div className="w-16 h-16 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center mx-auto shadow-md">
+              <AlertCircle className="w-9 h-9" />
+            </div>
+            <span className="bg-amber-100 text-amber-800 text-xs px-3.5 py-1 rounded-full font-semibold uppercase tracking-wider inline-block">
+              Payment Pending / Unverified
+            </span>
+            <h1 className="text-3xl sm:text-4xl font-black text-[#1E293B]">
+              Awaiting Payment Verification
+            </h1>
+            <p className="text-slate-500 text-sm max-w-lg mx-auto">
+              This order has not completed online payment verification yet and has not been dispatched to the artisan studio.
+            </p>
+          </>
+        )}
       </div>
 
       {/* Main Order Confirmation Card */}
@@ -195,9 +195,15 @@ export const OrderConfirmationPage: React.FC = () => {
           </div>
           <div className="text-left sm:text-right">
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Courier Tracking AWB (NimbusPost)</span>
-            <p className="text-sm font-bold text-[#C85A32] font-mono">{order.trackingAwb || 'Generating AWB...'}</p>
-            <span className="inline-block mt-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase">
-              Payment: {order.paymentStatus || 'PAID'}
+            <p className="text-sm font-bold text-[#C85A32] font-mono">{isPaymentVerified ? (order.trackingAwb || 'Generating AWB...') : 'Pending Payment'}</p>
+            <span
+              className={`inline-block mt-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full border uppercase ${
+                isPaymentVerified
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-amber-50 text-amber-700 border-amber-200'
+              }`}
+            >
+              Payment: {order.paymentStatus || 'PENDING'}
             </span>
           </div>
         </div>

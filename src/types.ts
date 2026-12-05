@@ -123,7 +123,7 @@ export type OrderStatus =
   | 'completed';
 
 export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded' | 'cod';
-export type PaymentMethod = 'razorpay' | 'upi' | 'card' | 'netbanking' | 'cod' | 'test_gateway';
+export type PaymentMethod = 'razorpay' | 'upi' | 'card' | 'netbanking' | 'cod';
 
 export interface OrderStatusHistoryItem {
   id: string;
@@ -557,13 +557,12 @@ export interface CouponItem {
   id: string;
   code: string;
   description?: string;
-  discountType: 'percentage' | 'flat' | 'token_1';
+  discountType: 'percentage' | 'flat';
   discountValue: number;
   minOrderAmount: number;
   maxDiscountAmount?: number | null;
   waivePackaging?: boolean;
   waiveShipping?: boolean;
-  isTestCoupon?: boolean;
   isActive: boolean;
   startDate?: string;
   expiryDate?: string;

@@ -20,6 +20,8 @@ import {
   DEFAULT_HERO_DATA,
   DEFAULT_WEBSITE_SETTINGS,
   evaluateDynamicCoupon,
+  incrementCouponUsage,
+  isBlockedTestCoupon,
   isMissingRelationError,
   loadAdminAuditLogs,
   loadAllCmsPages,
@@ -30,6 +32,7 @@ import {
   loadMediaAssets,
   loadNavigationLinks,
   loadWebsiteSettings,
+  purgeBlockedTestCoupons,
   readSettingKey,
   recordAdminAuditLog,
   recordMediaAsset,
@@ -82,6 +85,10 @@ const supabaseServiceClient: SupabaseClient | null = hasServiceRoleKey
       auth: { persistSession: false, autoRefreshToken: false },
     })
   : null;
+
+if (supabaseServiceClient) {
+  purgeBlockedTestCoupons(supabaseServiceClient).catch(() => {});
+}
 
 export function requireSupabaseAdmin(): SupabaseClient {
   if (!supabaseServiceClient) {
@@ -801,7 +808,11 @@ export async function resolveOrderItemsAndCommission(
         );
       }
 
-      const qty = Math.max(1, Math.floor(Number(item.quantity || item.qty || 1)));
+      const rawQty = Number(item.quantity ?? item.qty ?? 1);
+      if (!Number.isFinite(rawQty) || rawQty < 1 || rawQty > 500) {
+        throw new InvalidCatalogItemError('Item quantity must be between 1 and 500.');
+      }
+      const qty = Math.floor(rawQty);
       const resolvedPriceRaw = dbProd
         ? Number(dbProd.price)
         : staticFallback
@@ -1330,167 +1341,8 @@ const SERVER_PRODUCT_CATALOG: Record<number, { title: string; price: number; sto
 };
 
 // -------------------------------------------------------------
-// Authoritative Promotional Coupon Evaluation Engine
-// Enforces minimum order values, caps, and genuine active status
+// Authoritative Promotional Coupon Evaluation Engine (Database-Backed Only)
 // -------------------------------------------------------------
-export function evaluateCoupon(code: string, subtotal: number, userEmail?: string, userRole?: string): { 
-  valid: boolean; 
-  code: string; 
-  discountAmount: number; 
-  message: string;
-  waivedPackaging?: boolean;
-  waivedShipping?: boolean;
-} {
-  const clean = String(code || '').trim().toUpperCase();
-  if (!clean) {
-    return { valid: false, code: '', discountAmount: 0, message: 'Coupon code is required.' };
-  }
-
-  if (clean === 'RAZORPAYTEST' || clean === 'TEST100' || clean === 'FREE100') {
-    return {
-      valid: true,
-      code: clean,
-      discountAmount: subtotal,
-      message: `100% Testing Offer applied (₹${subtotal} saved)! Products, packaging, and shipping are 100% free for testing.`,
-      waivedPackaging: true,
-      waivedShipping: true,
-    };
-  }
-
-  if (clean === 'RAZORPAY1' || clean === 'TEST1') {
-    const discount = Math.max(0, subtotal - 1);
-    return {
-      valid: true,
-      code: clean,
-      discountAmount: discount,
-      message: 'Razorpay Gateway ₹1 Test Mode applied! Subtotal discounted to ₹1 token charge, packaging & shipping waived.',
-      waivedPackaging: true,
-      waivedShipping: true,
-    };
-  }
-
-  if (clean === 'WELCOME10') {
-    const minOrder = 499;
-    if (subtotal < minOrder) {
-      return {
-        valid: false,
-        code: clean,
-        discountAmount: 0,
-        message: `Coupon WELCOME10 requires a minimum order of ₹${minOrder}. Current subtotal: ₹${subtotal}.`,
-      };
-    }
-    const discount = Math.min(100, Math.round(subtotal * 0.10));
-    return {
-      valid: true,
-      code: clean,
-      discountAmount: discount,
-      message: `10% creator welcome discount applied (₹${discount} saved)!`,
-    };
-  }
-
-  if (clean === 'CREATOR50') {
-    const minOrder = 399;
-    if (subtotal < minOrder) {
-      return {
-        valid: false,
-        code: clean,
-        discountAmount: 0,
-        message: `Coupon CREATOR50 requires a minimum order of ₹${minOrder}. Current subtotal: ₹${subtotal}.`,
-      };
-    }
-    const discount = Math.min(50, subtotal);
-    return {
-      valid: true,
-      code: clean,
-      discountAmount: discount,
-      message: `₹50 Handcrafted support discount applied!`,
-    };
-  }
-
-  if (clean === 'HANDMADE15') {
-    const minOrder = 999;
-    if (subtotal < minOrder) {
-      return {
-        valid: false,
-        code: clean,
-        discountAmount: 0,
-        message: `Coupon HANDMADE15 requires a minimum order of ₹${minOrder}. Current subtotal: ₹${subtotal}.`,
-      };
-    }
-    const discount = Math.min(200, Math.round(subtotal * 0.15));
-    return {
-      valid: true,
-      code: clean,
-      discountAmount: discount,
-      message: `15% Handmade Patron discount applied (₹${discount} saved)!`,
-    };
-  }
-
-  if (clean === 'MAKER10' || clean === 'ARTISAN10') {
-    const minOrder = 299;
-    if (subtotal < minOrder) {
-      return {
-        valid: false,
-        code: clean,
-        discountAmount: 0,
-        message: `Coupon ${clean} requires a minimum order of ₹${minOrder}. Current subtotal: ₹${subtotal}.`,
-      };
-    }
-    const discount = Math.min(100, Math.round(subtotal * 0.10));
-    return {
-      valid: true,
-      code: clean,
-      discountAmount: discount,
-      message: `10% Independent Maker discount applied (₹${discount} saved)!`,
-    };
-  }
-
-  if (clean === 'FIRSTCRAFT') {
-    const minOrder = 349;
-    if (subtotal < minOrder) {
-      return {
-        valid: false,
-        code: clean,
-        discountAmount: 0,
-        message: `Coupon FIRSTCRAFT requires a minimum order of ₹${minOrder}. Current subtotal: ₹${subtotal}.`,
-      };
-    }
-    const discount = Math.min(50, subtotal);
-    return {
-      valid: true,
-      code: clean,
-      discountAmount: discount,
-      message: `₹50 First craft promotion applied!`,
-    };
-  }
-
-  if (clean === 'CREATORCRAFT' || clean === 'CAMPUSCRAFT') {
-    const minOrder = 499;
-    if (subtotal < minOrder) {
-      return {
-        valid: false,
-        code: clean,
-        discountAmount: 0,
-        message: `Coupon ${clean} requires a minimum order of ₹${minOrder}. Current subtotal: ₹${subtotal}.`,
-      };
-    }
-    const discount = Math.min(150, Math.round(subtotal * 0.15));
-    return {
-      valid: true,
-      code: clean,
-      discountAmount: discount,
-      message: `15% Creator Craft discount applied (₹${discount} saved)!`,
-    };
-  }
-
-  return {
-    valid: false,
-    code: clean,
-    discountAmount: 0,
-    message: 'Invalid or expired coupon code. Available promotions: WELCOME10 (min ₹499), CREATOR50 (min ₹399), MAKER10 (min ₹299).',
-  };
-}
-
 export async function evaluateCouponAsync(code: string, subtotal: number): Promise<{
   valid: boolean;
   code: string;
@@ -1499,6 +1351,9 @@ export async function evaluateCouponAsync(code: string, subtotal: number): Promi
   waivedPackaging?: boolean;
   waivedShipping?: boolean;
 }> {
+  if (isBlockedTestCoupon(code)) {
+    return { valid: false, code: String(code || '').trim().toUpperCase(), discountAmount: 0, message: 'Invalid or expired coupon code.' };
+  }
   const coupons = await loadCouponsList(supabaseReadClient);
   return evaluateDynamicCoupon(code, subtotal, coupons);
 }
@@ -1577,13 +1432,12 @@ app.post('/api/checkout/validate-order', async (req: Request, res: Response) => 
     const itemsTotal = breakdown.itemsTotal;
     const siteSettings = await loadWebsiteSettings(supabaseReadClient);
 
-    // Secure server-authoritative coupon evaluation
+    // Secure server-authoritative coupon evaluation (minimum ₹1 payable enforced)
     const couponResult = couponCode ? await evaluateCouponAsync(couponCode, itemsTotal) : { valid: false, code: '', discountAmount: 0, message: '', waivedPackaging: false, waivedShipping: false };
-    const discountAmount = couponResult.valid ? couponResult.discountAmount : 0;
 
     // WebsiteSettings packaging & shipping fees
     const FIXED_PACKAGING_FEE = Math.max(0, Number(siteSettings.packagingFee ?? 30));
-    const packagingFee = couponResult.waivedPackaging ? 0 : FIXED_PACKAGING_FEE;
+    const packagingFee = couponResult.valid && couponResult.waivedPackaging ? 0 : FIXED_PACKAGING_FEE;
 
     const freeThreshold = Math.max(0, Number(siteSettings.freeShippingThreshold ?? 499));
     const isFreeDelivery = freeThreshold > 0 && itemsTotal >= freeThreshold;
@@ -1593,9 +1447,11 @@ app.post('/api/checkout/validate-order', async (req: Request, res: Response) => 
       : typeof shippingFee === 'number' && !isNaN(shippingFee) && shippingFee >= actualCourierCost
       ? Math.round(shippingFee)
       : actualCourierCost;
-    const validShippingFee = couponResult.waivedShipping ? 0 : rawShipping;
+    const validShippingFee = couponResult.valid && couponResult.waivedShipping ? 0 : rawShipping;
 
-    const finalPayable = Math.max(0, itemsTotal + packagingFee + validShippingFee - discountAmount);
+    const maxAllowedDiscount = Math.max(0, itemsTotal + packagingFee + validShippingFee - 1);
+    const discountAmount = couponResult.valid ? Math.min(couponResult.discountAmount, maxAllowedDiscount) : 0;
+    const finalPayable = roundCurrency(Math.max(1, itemsTotal + packagingFee + validShippingFee - discountAmount));
 
     return res.json({
       valid: true,
@@ -1784,44 +1640,48 @@ app.post('/api/payment/create-order', async (req: Request, res: Response) => {
       }
     }
 
-    // Server-Authoritative Amount Calculation (Never trust frontend price directly)
-    let itemsTotal = 0;
-    const bodyItems = Array.isArray(body.items) ? body.items : [];
-    if (bodyItems.length > 0) {
-      const breakdown = await resolveOrderItemsAndCommission(bodyItems);
-      itemsTotal = breakdown.itemsTotal;
-    } else if (targetOrderNumber) {
-      const sOrder =
+    // Look up existing stored order if orderNumber was supplied
+    let existingStoredOrder: any = null;
+    if (targetOrderNumber) {
+      existingStoredOrder =
         SERVER_ORDERS.find((o) => String(o.orderNumber || o.id).toLowerCase() === String(targetOrderNumber).toLowerCase()) ||
         (await fetchOrderFromDbByRef(targetOrderNumber));
-      if (!sOrder) {
-        return res.status(400).json({
+      if (existingStoredOrder && ['paid', 'refunded'].includes(String(existingStoredOrder.paymentStatus || '').toLowerCase())) {
+        return res.status(409).json({
           success: false,
-          error: 'Order items or a stored order record are required to initialize payment.',
+          error: 'Payment has already been completed for this order.',
         });
       }
-      itemsTotal = Number(sOrder.itemsTotal || sOrder.amount || 0);
-      if (!Number.isFinite(itemsTotal) || itemsTotal < 0) {
-        return res.status(400).json({ success: false, error: 'Stored order amount is invalid.' });
-      }
+    }
+
+    // Server-Authoritative Amount Calculation (Never trust frontend price directly)
+    let itemsTotal = 0;
+    let resolvedItemsList: any[] = [];
+    let resolvedBreakdown: any = null;
+    const bodyItems = Array.isArray(body.items) ? body.items : [];
+    const sourceItems = bodyItems.length > 0 ? bodyItems : (Array.isArray(existingStoredOrder?.items) ? existingStoredOrder.items : []);
+
+    if (sourceItems.length > 0) {
+      resolvedBreakdown = await resolveOrderItemsAndCommission(sourceItems);
+      itemsTotal = resolvedBreakdown.itemsTotal;
+      resolvedItemsList = resolvedBreakdown.items;
     } else {
       return res.status(400).json({
         success: false,
-        error: 'Cart items or an existing order number are required to create a payment order.',
+        error: 'Valid cart items are required to create a payment order.',
       });
     }
 
-    const couponCode = String(body.couponCode || body.coupon || '').trim();
+    const couponCode = String(body.couponCode || body.coupon || existingStoredOrder?.couponCode || '').trim();
     const [couponResult, siteSettings] = await Promise.all([
       couponCode
         ? evaluateCouponAsync(couponCode, itemsTotal)
         : Promise.resolve({ valid: false, code: '', discountAmount: 0, message: '', waivedPackaging: false, waivedShipping: false }),
       loadWebsiteSettings(supabaseReadClient),
     ]);
-    const discountAmount = couponResult.valid ? couponResult.discountAmount : 0;
 
     const FIXED_PACKAGING_FEE = Math.max(0, Number(siteSettings.packagingFee ?? 30));
-    const packagingFee = couponResult.waivedPackaging ? 0 : FIXED_PACKAGING_FEE;
+    const packagingFee = couponResult.valid && couponResult.waivedPackaging ? 0 : FIXED_PACKAGING_FEE;
     const freeThreshold = Math.max(0, Number(siteSettings.freeShippingThreshold ?? 499));
     const isFreeDelivery = freeThreshold > 0 && itemsTotal >= freeThreshold;
     const actualCourierCost = Math.max(0, Number(siteSettings.shippingFee ?? 49));
@@ -1830,217 +1690,137 @@ app.post('/api/payment/create-order', async (req: Request, res: Response) => {
       : typeof body.shippingFee === 'number' && !isNaN(body.shippingFee) && body.shippingFee >= actualCourierCost
       ? Math.round(body.shippingFee)
       : actualCourierCost;
-    const shippingFee = couponResult.waivedShipping ? 0 : customerShipping;
-    const freeDeliverySubsidy = isFreeDelivery ? actualCourierCost : 0;
-    const tax = 0;
+    const shippingFee = couponResult.valid && couponResult.waivedShipping ? 0 : customerShipping;
+    const maxAllowedDiscount = Math.max(0, itemsTotal + packagingFee + shippingFee - 1);
+    const discountAmount = couponResult.valid ? Math.min(couponResult.discountAmount, maxAllowedDiscount) : 0;
 
-    const serverFinalINR = Math.max(0, itemsTotal + packagingFee + shippingFee - tax - discountAmount);
-    const parsedAmount = serverFinalINR; // Validated final amount in INR
-    const amountInPaise = Math.round(parsedAmount * 100); // Converted INR to paise exactly once
+    const serverFinalINR = roundCurrency(Math.max(1, itemsTotal + packagingFee + shippingFee - discountAmount));
+    const parsedAmount = serverFinalINR;
+    const amountInPaise = Math.round(parsedAmount * 100);
 
-    // Safe debugging information in server logs
-    console.log(
-      `[Server Pricing Audit / create-order] ` +
-      `subtotal: ₹${itemsTotal} | ` +
-      `packaging fee: ₹${packagingFee} | ` +
-      `actual courier cost: ₹${actualCourierCost} | ` +
-      `customer shipping charged: ₹${shippingFee} | ` +
-      `free delivery subsidy (absorbed): ₹${freeDeliverySubsidy} | ` +
-      `discount: ₹${discountAmount} | ` +
-      `final customer payment: ₹${serverFinalINR}`
-    );
-
-    // Handle 100% discount / free testing orders
-    if (serverFinalINR === 0) {
-      console.log(`[Razorpay Order] 100% Discount / Free Order processed for ${cleanReceipt}`);
-      const freeOrderId = `order_free_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      return res.json({
-        success: true,
-        orderId: freeOrderId,
-        id: freeOrderId,
-        amount: 0,
-        amountInPaise: 0,
-        currency: 'INR',
-        gateway: 'free_promotional',
-        isFreeOrder: true,
-        message: '100% promotional discount applied. Order is fully covered.',
-      });
-    }
-
-    if (!Number.isInteger(amountInPaise) || amountInPaise <= 0) {
-      console.warn(`[Razorpay Order Error] Invalid calculated amount in paise:`, amountInPaise);
+    if (!Number.isInteger(amountInPaise) || amountInPaise < 100) {
       return res.status(400).json({
         success: false,
-        error: 'Calculated order amount must be a valid positive integer greater than zero.',
+        error: 'Calculated payable order amount must be at least ₹1 for online payment.',
       });
     }
 
     const creds = getRazorpayCredentials();
     const { keyId, keySecret, hasKeyId, hasKeySecret, keyPrefix, isLive, maskedKeyId, secretLength } = creds;
-    const isProd = process.env.NODE_ENV === 'production' || isLive;
 
-    // Safe diagnostic logging (strictly never logs the secret key)
-    console.log(
-      `[Razorpay Safe Audit] KeyID: ${hasKeyId ? 'Present' : 'MISSING'} (${keyPrefix}, ${maskedKeyId}) | KeySecret: ${
-        hasKeySecret ? `Present (${secretLength} chars)` : 'MISSING'
-      } | Mode: ${isLive ? 'LIVE' : 'TEST'} | Amount: ₹${parsedAmount} (${amountInPaise} paise) | Currency: ${currency}`
-    );
-
-    if (keyId && keySecret) {
-      try {
-        console.log(`[Razorpay Order Creation] Requesting https://api.razorpay.com/v1/orders | ₹${parsedAmount} (${amountInPaise} paise) | Currency: ${currency} | Key: ${maskedKeyId} | Receipt: ${cleanReceipt}`);
-
-        const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
-        const response = await fetch('https://api.razorpay.com/v1/orders', {
-          method: 'POST',
-          headers: {
-            Authorization: `Basic ${auth}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            amount: amountInPaise,
-            currency,
-            receipt: cleanReceipt,
-            notes: orderNotes,
-          }),
-        });
-
-        const rawText = await response.text();
-        let data: any = {};
-        try {
-          data = JSON.parse(rawText);
-        } catch (jsonErr) {
-          console.error(`[Razorpay Order Creation Failed - Non-JSON Response from Gateway]:`, rawText.slice(0, 300));
-          return res.status(response.status >= 400 && response.status < 600 ? response.status : 502).json({
-            success: false,
-            error: `Razorpay payment gateway returned an unexpected response (HTTP ${response.status}).`,
-          });
-        }
-
-        console.log(`[Razorpay Order Response] HTTP ${response.status} ${response.statusText}`);
-
-        if (response.ok && data.id) {
-          // Link Razorpay order ID to internal order via persistOrderRecord
-          if (targetOrderNumber) {
-            const existingOrder =
-              SERVER_ORDERS.find((o) => String(o.orderNumber || o.id).toLowerCase() === String(targetOrderNumber).toLowerCase()) ||
-              (await fetchOrderFromDbByRef(targetOrderNumber));
-            if (existingOrder && hasServiceRoleKey) {
-              try {
-                await persistOrderRecord({
-                  ...existingOrder,
-                  paymentGatewayOrderId: data.id,
-                  updatedAt: new Date().toISOString(),
-                });
-              } catch (e: any) {
-                console.warn('[create-order] Link gateway order ID notice:', e.message);
-              }
-            } else if (existingOrder) {
-              existingOrder.paymentGatewayOrderId = data.id;
-              existingOrder.updatedAt = new Date().toISOString();
-              saveOrdersToDisk(SERVER_ORDERS);
-            }
-          }
-
-          console.log(`✅ [Razorpay Live Order Created] ID: ${data.id} | Amount: ₹${data.amount / 100} ${data.currency || currency}`);
-
-          return res.json({
-            success: true,
-            gateway: 'razorpay',
-            orderId: data.id,
-            id: data.id,
-            amount: data.amount,
-            currency: data.currency || currency,
-            receipt: cleanReceipt,
-            keyId, // Only public Key ID sent to client
-            orderNumber: targetOrderNumber,
-          });
-        } else {
-          let errMsg = 'Razorpay order creation rejected by gateway';
-          if (typeof data.error === 'string') {
-            errMsg = data.error;
-          } else if (data.error?.description) {
-            errMsg = data.error.description;
-          } else if (data.error?.message) {
-            errMsg = data.error.message;
-          } else if (data.message) {
-            errMsg = data.message;
-          }
-
-          console.error(`[Razorpay Order Creation Failed - HTTP ${response.status}]:`, JSON.stringify(data));
-
-          return res.status(response.status >= 400 && response.status < 500 ? response.status : 400).json({
-            success: false,
-            error: `Razorpay Live API Error: ${errMsg}. Please verify RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.`,
-            details: data.error || data,
-            diagnostic: {
-              httpStatus: response.status,
-              keyIdConfigured: hasKeyId,
-              keyPrefix,
-              keySecretConfigured: hasKeySecret,
-              keySecretLength: secretLength,
-              isLive,
-            },
-          });
-        }
-      } catch (error: any) {
-        console.error('[Razorpay Order Creation Error / Vercel Console]:', error?.message || error);
-        return res.status(502).json({
-          success: false,
-          error: error?.message || 'Failed to create payment gateway order.',
-        });
-      }
-    }
-
-    if (isProd || keyPrefix === 'rzp_live') {
-      const missingVar = !hasKeyId ? 'RAZORPAY_KEY_ID' : 'RAZORPAY_KEY_SECRET';
-      console.error(`[Razorpay Configuration Error] ${missingVar} is missing on the server.`);
-      return res.status(400).json({
+    if (!keyId || !keySecret) {
+      console.error('[Razorpay Configuration Error] RAZORPAY_KEY_ID or RAZORPAY_KEY_SECRET is missing on the server.');
+      return res.status(503).json({
         success: false,
-        error: `Razorpay Live Configuration Error: ${missingVar} environment variable is missing on the server. Please set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Vercel environment variables.`,
-        diagnostic: {
-          keyIdConfigured: hasKeyId,
-          keyPrefix,
-          keySecretConfigured: hasKeySecret,
-        },
+        error: 'Payment gateway is not configured on the server. Online payment cannot be initiated.',
       });
     }
 
-    // Safe Test Gateway Simulation (Only active during local sandbox development with zero keys)
-    const mockOrderId = `order_test_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    if (targetOrderNumber) {
-      const existingOrder =
-        SERVER_ORDERS.find((o) => String(o.orderNumber || o.id).toLowerCase() === String(targetOrderNumber).toLowerCase()) ||
-        (await fetchOrderFromDbByRef(targetOrderNumber));
-      if (existingOrder && hasServiceRoleKey) {
-        try {
-          await persistOrderRecord({
-            ...existingOrder,
-            paymentGatewayOrderId: mockOrderId,
-            updatedAt: new Date().toISOString(),
-          });
-        } catch {}
-      } else if (existingOrder) {
-        existingOrder.paymentGatewayOrderId = mockOrderId;
-        existingOrder.updatedAt = new Date().toISOString();
-        saveOrdersToDisk(SERVER_ORDERS);
-      }
-    }
+    console.log(
+      `[Razorpay Create Order] KeyID: ${maskedKeyId} (${keyPrefix}) | Amount: ₹${parsedAmount} (${amountInPaise} paise) | Receipt: ${cleanReceipt}`
+    );
 
-    return res.json({
-      success: true,
-      gateway: 'test_gateway',
-      orderId: mockOrderId,
-      id: mockOrderId,
-      amount: amountInPaise,
-      currency,
-      receipt: cleanReceipt,
-      keyId: 'rzp_test_artisanskart_hub',
-      orderNumber: targetOrderNumber,
-      message: 'Running in safe Indian test gateway mode. Configure RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET to activate live payments.',
-    });
+    try {
+      const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+      const response = await fetch('https://api.razorpay.com/v1/orders', {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${auth}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          amount: amountInPaise,
+          currency,
+          receipt: cleanReceipt,
+          notes: orderNotes,
+        }),
+      });
+
+      const rawText = await response.text();
+      let data: any = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        return res.status(response.status >= 400 && response.status < 600 ? response.status : 502).json({
+          success: false,
+          error: `Razorpay payment gateway returned an unexpected response (HTTP ${response.status}).`,
+        });
+      }
+
+      if (response.ok && data.id) {
+        if (existingStoredOrder && hasServiceRoleKey) {
+          try {
+            await persistOrderRecord({
+              ...existingStoredOrder,
+              items: resolvedItemsList,
+              itemsTotal,
+              packagingFee,
+              shippingFee,
+              discountAmount,
+              couponCode: couponResult.valid ? couponResult.code : undefined,
+              amount: parsedAmount,
+              totalAmount: parsedAmount,
+              makerEarningPercent: resolvedBreakdown?.makerEarningPercent ?? existingStoredOrder.makerEarningPercent,
+              makerShareAmount: resolvedBreakdown?.makerShareAmount ?? existingStoredOrder.makerShareAmount,
+              makerShares: resolvedBreakdown?.makerShares ?? existingStoredOrder.makerShares,
+              paymentGatewayOrderId: data.id,
+              updatedAt: new Date().toISOString(),
+            });
+          } catch (e: any) {
+            console.warn('[create-order] Link gateway order ID notice:', e.message);
+          }
+        } else if (existingStoredOrder) {
+          existingStoredOrder.paymentGatewayOrderId = data.id;
+          existingStoredOrder.amount = parsedAmount;
+          existingStoredOrder.updatedAt = new Date().toISOString();
+          saveOrdersToDisk(SERVER_ORDERS);
+        }
+
+        console.log(`✅ [Razorpay Order Created] ID: ${data.id} | Amount: ₹${data.amount / 100} ${data.currency || currency}`);
+
+        return res.json({
+          success: true,
+          gateway: 'razorpay',
+          orderId: data.id,
+          id: data.id,
+          amount: data.amount,
+          currency: data.currency || currency,
+          receipt: cleanReceipt,
+          keyId,
+          orderNumber: targetOrderNumber,
+        });
+      } else {
+        const errMsg =
+          (typeof data.error === 'string' && data.error) ||
+          data.error?.description ||
+          data.error?.message ||
+          data.message ||
+          'Razorpay order creation rejected by gateway';
+
+        console.error(`[Razorpay Order Creation Failed - HTTP ${response.status}]:`, errMsg);
+
+        return res.status(response.status >= 400 && response.status < 500 ? response.status : 400).json({
+          success: false,
+          error: `Razorpay API Error: ${errMsg}`,
+          diagnostic: {
+            httpStatus: response.status,
+            keyIdConfigured: hasKeyId,
+            keyPrefix,
+            keySecretConfigured: hasKeySecret,
+            keySecretLength: secretLength,
+            isLive,
+          },
+        });
+      }
+    } catch (error: any) {
+      console.error('[Razorpay Order Creation Error]:', error?.message || error);
+      return res.status(502).json({
+        success: false,
+        error: error?.message || 'Failed to create payment gateway order.',
+      });
+    }
   } catch (error: any) {
-    console.error('[Razorpay Order Creation Exception / Vercel Console]:', error?.message || error);
+    console.error('[Razorpay Order Creation Exception]:', error?.message || error);
     const status = error instanceof InvalidCatalogItemError ? 400 : 500;
     return res.status(status).json({
       success: false,
@@ -2200,7 +1980,8 @@ async function assignOrderToMaker(orderRefOrId: string, existingOrderInput?: any
 
 // -------------------------------------------------------------
 // API Route 3: Verify Payment Signature & Authorize Order
-// Strictly enforces server-side cryptographic HMAC-SHA256 verification
+// Strictly enforces server-side cryptographic HMAC-SHA256 verification,
+// Razorpay API payment status & amount matching, and anti-replay protection
 // -------------------------------------------------------------
 app.post('/api/payment/verify', async (req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -2214,211 +1995,260 @@ app.post('/api/payment/verify', async (req: Request, res: Response) => {
       customerName,
       customerEmail,
       customerPhone,
-      customerId,
       shippingAddress,
-      amount,
-      itemsTotal,
-      packagingFee,
       shippingFee,
-      discountAmount,
       couponCode,
     } = req.body || {};
 
     const creds = getRazorpayCredentials();
-    const { keyId, keySecret, isLive } = creds;
-    const isProd = process.env.NODE_ENV === 'production' || isLive;
+    const { keyId, keySecret } = creds;
 
-    if (keySecret) {
-      if (!razorpaySignature || !razorpayOrderId || !razorpayPaymentId) {
-        return res.status(400).json({
-          verified: false,
-          error: 'Missing Razorpay order ID, payment ID, or signature required for verification.',
-        });
-      }
-
-      const generatedSignature = crypto
-        .createHmac('sha256', keySecret)
-        .update(`${razorpayOrderId}|${razorpayPaymentId}`)
-        .digest('hex');
-
-      const sigBuf = Buffer.from(razorpaySignature, 'utf-8');
-      const genBuf = Buffer.from(generatedSignature, 'utf-8');
-
-      if (sigBuf.length !== genBuf.length || !crypto.timingSafeEqual(sigBuf, genBuf)) {
-        console.warn(`[Razorpay Signature Verification Failed] Order: ${orderNumber || razorpayOrderId}`);
-        return res.status(400).json({
-          verified: false,
-          error: 'Invalid payment signature. Payment cannot be verified.',
-        });
-      }
-
-      // Look up existing order in memory OR Supabase DB across serverless lambdas
-      let sOrder =
-        SERVER_ORDERS.find(
-          (o) =>
-            (orderNumber && String(o.orderNumber || o.id).toLowerCase() === String(orderNumber).toLowerCase()) ||
-            (razorpayOrderId && o.paymentGatewayOrderId === razorpayOrderId)
-        ) || (await fetchOrderFromDbByRef(orderNumber || razorpayOrderId));
-
-      // Cold-start recovery: if order wasn't found yet, fetch Razorpay order metadata & reconstruct cleanly
-      let rzpAmountINR: number | undefined;
-      let rzpNotes: Record<string, any> = {};
-      if (!sOrder && razorpayOrderId && keyId && keySecret) {
-        try {
-          const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
-          const rzpRes = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(razorpayOrderId)}`, {
-            headers: { Authorization: `Basic ${auth}` },
-          });
-          if (rzpRes.ok) {
-            const rzpData: any = await rzpRes.json();
-            if (rzpData?.amount) rzpAmountINR = roundCurrency(Number(rzpData.amount) / 100);
-            if (rzpData?.notes && typeof rzpData.notes === 'object') rzpNotes = rzpData.notes;
-          }
-        } catch {}
-      }
-
-      const resolvedOrderNum = String(
-        sOrder?.orderNumber || orderNumber || rzpNotes.order_number || `AK-2026-${Math.floor(10000 + Math.random() * 90000)}`
-      ).trim();
-
-      const orderToPersist = {
-        ...(sOrder || {}),
-        orderNumber: resolvedOrderNum,
-        customerId: customerId || sOrder?.customerId,
-        customerName: customerName || sOrder?.customerName || shippingAddress?.fullName || 'Artisan Customer',
-        customerEmail: customerEmail || sOrder?.customerEmail || '',
-        customerPhone: customerPhone || sOrder?.customerPhone || shippingAddress?.phone || '9876543210',
-        shippingAddress: shippingAddress || sOrder?.shippingAddress || {},
-        items: Array.isArray(items) && items.length > 0 ? items : sOrder?.items || [],
-        amount: sOrder?.amount ?? (amount !== undefined ? Number(amount) : rzpAmountINR),
-        itemsTotal: sOrder?.itemsTotal ?? (itemsTotal !== undefined ? Number(itemsTotal) : undefined),
-        packagingFee: sOrder?.packagingFee ?? (packagingFee !== undefined ? Number(packagingFee) : 0),
-        shippingFee: sOrder?.shippingFee ?? (shippingFee !== undefined ? Number(shippingFee) : 0),
-        discountAmount: sOrder?.discountAmount ?? (discountAmount !== undefined ? Number(discountAmount) : 0),
-        couponCode: couponCode || sOrder?.couponCode,
-        paymentGatewayOrderId: razorpayOrderId,
-        paymentGatewayPaymentId: razorpayPaymentId,
-        paymentStatus: 'paid',
-        paymentMethod: 'razorpay',
-        status: 'awaiting_maker_acceptance',
-        updatedAt: new Date().toISOString(),
-        statusHistory: [
-          ...(Array.isArray(sOrder?.statusHistory) ? sOrder.statusHistory : []),
-          {
-            id: `pay_${Date.now()}`,
-            orderId: sOrder?.id || resolvedOrderNum,
-            fromStatus: sOrder?.status || 'order_placed',
-            toStatus: 'awaiting_maker_acceptance',
-            actorName: 'Razorpay Payment Gateway',
-            actorRole: 'system',
-            note: `Payment verified via Razorpay Live (Payment ID: ${razorpayPaymentId})`,
-            createdAt: new Date().toISOString(),
-          },
-        ],
-      };
-
-      const savedOrder = await persistOrderRecord(orderToPersist);
-      console.log(`✅ [Payment Verified] Order #${savedOrder.orderNumber} verified via Razorpay ID: ${razorpayPaymentId} | maker_share_amount: ₹${savedOrder.makerShareAmount}`);
-
-      // Assign maker only if not already resolved from product makerId
-      let finalOrder = savedOrder;
-      if (!isValidUuid(finalOrder.makerId)) {
-        finalOrder = (await assignOrderToMaker(finalOrder.orderNumber, finalOrder)) || finalOrder;
-      }
-
-      // Auto-book shipment with NimbusPost
-      autoBookShipmentForOrder(finalOrder.orderNumber, finalOrder).catch(() => {});
-
-      return res.json({ verified: true, paymentId: razorpayPaymentId, order: finalOrder });
+    if (!keyId || !keySecret) {
+      return res.status(503).json({
+        verified: false,
+        error: 'Payment verification unavailable: Razorpay credentials are not configured on the server.',
+      });
     }
 
-    // In production or live mode, unverified payments are strictly rejected
-    if (isProd || keyId.startsWith('rzp_live_')) {
+    const cleanRzpOrderId = String(razorpayOrderId || '').trim();
+    const cleanRzpPaymentId = String(razorpayPaymentId || '').trim();
+    const cleanSignature = String(razorpaySignature || '').trim();
+
+    if (!cleanSignature || !cleanRzpOrderId || !cleanRzpPaymentId) {
       return res.status(400).json({
         verified: false,
-        error: 'RAZORPAY_KEY_SECRET is not configured. Live payments require server-side signature verification.',
+        error: 'Missing Razorpay order ID, payment ID, or signature required for verification.',
       });
     }
 
-    // In local sandbox development mode only
-    if (razorpayOrderId) {
-      const simulatedPaymentId = razorpayPaymentId || `pay_test_${Date.now()}`;
-      let sOrder =
-        SERVER_ORDERS.find(
-          (o) =>
-            (orderNumber && String(o.orderNumber || o.id).toLowerCase() === String(orderNumber).toLowerCase()) ||
-            (razorpayOrderId && o.paymentGatewayOrderId === razorpayOrderId)
-        ) || (await fetchOrderFromDbByRef(orderNumber || razorpayOrderId));
+    const generatedSignature = crypto
+      .createHmac('sha256', keySecret)
+      .update(`${cleanRzpOrderId}|${cleanRzpPaymentId}`)
+      .digest('hex');
 
-      if (sOrder) {
-        sOrder.paymentStatus = 'paid';
-        sOrder.paymentGatewayOrderId = razorpayOrderId;
-        sOrder.paymentGatewayPaymentId = simulatedPaymentId;
-        sOrder.status = 'awaiting_maker_acceptance';
-        sOrder.updatedAt = new Date().toISOString();
-        sOrder.statusHistory = sOrder.statusHistory || [];
-        sOrder.statusHistory.push({
-          id: `pay_test_${Date.now()}`,
-          orderId: sOrder.id,
-          fromStatus: sOrder.status,
-          toStatus: 'awaiting_maker_acceptance',
-          actorName: 'ArtisansKart Sandbox',
-          actorRole: 'system',
-          note: `Sandbox payment approved (ID: ${simulatedPaymentId})`,
-          createdAt: new Date().toISOString(),
-        });
+    const sigBuf = Buffer.from(cleanSignature, 'utf-8');
+    const genBuf = Buffer.from(generatedSignature, 'utf-8');
 
-        if (hasServiceRoleKey) {
-          sOrder = await persistOrderRecord(sOrder);
-        } else {
-          saveOrdersToDisk(SERVER_ORDERS);
-        }
-      } else if (hasServiceRoleKey && orderNumber) {
-        sOrder = await persistOrderRecord({
-          orderNumber,
-          customerId,
-          customerName,
-          customerEmail,
-          customerPhone,
-          shippingAddress,
-          items,
-          amount,
-          itemsTotal,
-          packagingFee,
-          shippingFee,
-          discountAmount,
-          couponCode,
-          paymentGatewayOrderId: razorpayOrderId,
-          paymentGatewayPaymentId: simulatedPaymentId,
-          paymentStatus: 'paid',
-          paymentMethod: 'test_gateway',
-          status: 'awaiting_maker_acceptance',
-        });
-      }
-
-      if (sOrder && !isValidUuid(sOrder.makerId)) {
-        sOrder = (await assignOrderToMaker(sOrder.orderNumber, sOrder)) || sOrder;
-      }
-
-      autoBookShipmentForOrder(orderNumber || razorpayOrderId, sOrder).catch(() => {});
-
-      return res.json({
-        verified: true,
-        paymentId: simulatedPaymentId,
-        mode: 'test_verified',
-        order: sOrder || undefined,
+    if (sigBuf.length !== genBuf.length || !crypto.timingSafeEqual(sigBuf, genBuf)) {
+      console.warn(`[Razorpay Signature Verification Failed] Order: ${orderNumber || cleanRzpOrderId}`);
+      return res.status(400).json({
+        verified: false,
+        error: 'Invalid payment signature. Payment cannot be verified.',
       });
     }
 
-    return res.status(400).json({ verified: false, error: 'Missing order details.' });
+    // Look up existing order in memory OR Supabase DB
+    let sOrder =
+      SERVER_ORDERS.find(
+        (o) =>
+          (orderNumber && String(o.orderNumber || o.id).toLowerCase() === String(orderNumber).toLowerCase()) ||
+          o.paymentGatewayOrderId === cleanRzpOrderId
+      ) || (await fetchOrderFromDbByRef(orderNumber || cleanRzpOrderId));
+
+    // Anti-replay: reject if this payment ID was already redeemed on a different paid order
+    const replayByMem = SERVER_ORDERS.find(
+      (o) =>
+        o.paymentGatewayPaymentId === cleanRzpPaymentId &&
+        String(o.paymentStatus || '').toLowerCase() === 'paid' &&
+        (!sOrder || String(o.orderNumber || '').toLowerCase() !== String(sOrder.orderNumber || '').toLowerCase())
+    );
+    const replayByDb = await fetchOrderFromDbByRef(cleanRzpPaymentId);
+    if (
+      replayByMem ||
+      (replayByDb &&
+        String(replayByDb.paymentStatus || '').toLowerCase() === 'paid' &&
+        (!sOrder || String(replayByDb.orderNumber || '').toLowerCase() !== String(sOrder.orderNumber || '').toLowerCase()))
+    ) {
+      return res.status(409).json({
+        verified: false,
+        error: 'This payment reference has already been redeemed for another order.',
+      });
+    }
+
+    // If sOrder already has a different Razorpay order ID attached, block swapping
+    if (
+      sOrder?.paymentGatewayOrderId &&
+      sOrder.paymentGatewayOrderId !== cleanRzpOrderId
+    ) {
+      return res.status(400).json({
+        verified: false,
+        error: 'Payment order mismatch: Razorpay order ID does not match the order record.',
+      });
+    }
+
+    // Authoritative cross-verification against Razorpay Orders & Payments REST APIs
+    const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+    let rzpOrderData: any = null;
+    let rzpPaymentData: any = null;
+    try {
+      const [rzpOrderRes, rzpPayRes] = await Promise.all([
+        fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(cleanRzpOrderId)}`, {
+          headers: { Authorization: `Basic ${auth}` },
+        }),
+        fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(cleanRzpPaymentId)}`, {
+          headers: { Authorization: `Basic ${auth}` },
+        }),
+      ]);
+      if (rzpOrderRes.ok) rzpOrderData = await rzpOrderRes.json().catch(() => null);
+      if (rzpPayRes.ok) rzpPaymentData = await rzpPayRes.json().catch(() => null);
+    } catch {}
+
+    if (rzpPaymentData) {
+      const payStatus = String(rzpPaymentData.status || '').toLowerCase();
+      if (rzpPaymentData.order_id && rzpPaymentData.order_id !== cleanRzpOrderId) {
+        return res.status(400).json({
+          verified: false,
+          error: 'Payment does not belong to the specified Razorpay order.',
+        });
+      }
+      if (!['captured', 'authorized'].includes(payStatus)) {
+        return res.status(400).json({
+          verified: false,
+          error: `Razorpay reports payment status as "${payStatus || 'unpaid'}". Payment is not complete.`,
+        });
+      }
+    }
+
+    const rzpNotes: Record<string, any> = rzpOrderData?.notes && typeof rzpOrderData.notes === 'object' ? rzpOrderData.notes : {};
+    const gatewayPaidPaise = Number(rzpPaymentData?.amount ?? rzpOrderData?.amount ?? 0);
+
+    // Determine authoritative server pricing (never trust client amount/discountAmount)
+    let authAmountINR: number;
+    let authItemsTotalINR: number;
+    let authPackagingFee: number;
+    let authShippingFee: number;
+    let authDiscountAmount: number;
+    let authCouponCode: string | undefined;
+    let authItems: any[];
+
+    if (sOrder) {
+      authItems = Array.isArray(sOrder.items) ? sOrder.items : [];
+      authItemsTotalINR = Number(sOrder.itemsTotal ?? 0);
+      authPackagingFee = Number(sOrder.packagingFee ?? 0);
+      authShippingFee = Number(sOrder.shippingFee ?? 0);
+      authDiscountAmount = Number(sOrder.discountAmount ?? 0);
+      authCouponCode = sOrder.couponCode || undefined;
+      authAmountINR = Number(sOrder.amount ?? 0);
+    } else {
+      const reqItems = Array.isArray(items) ? items : [];
+      if (reqItems.length === 0) {
+        return res.status(400).json({
+          verified: false,
+          error: 'Order items are required to verify unstored order.',
+        });
+      }
+      const [breakdown, siteSettings] = await Promise.all([
+        resolveOrderItemsAndCommission(reqItems),
+        loadWebsiteSettings(supabaseReadClient),
+      ]);
+      authItems = breakdown.items;
+      authItemsTotalINR = breakdown.itemsTotal;
+      const couponRes = couponCode
+        ? await evaluateCouponAsync(String(couponCode), authItemsTotalINR)
+        : { valid: false, code: '', discountAmount: 0, message: '', waivedPackaging: false, waivedShipping: false };
+      authPackagingFee = couponRes.valid && couponRes.waivedPackaging ? 0 : Math.max(0, Number(siteSettings.packagingFee ?? 30));
+      const freeThreshold = Math.max(0, Number(siteSettings.freeShippingThreshold ?? 499));
+      const isFreeDelivery = freeThreshold > 0 && authItemsTotalINR >= freeThreshold;
+      const actualCourierCost = Math.max(0, Number(siteSettings.shippingFee ?? 49));
+      const rawShip = isFreeDelivery
+        ? 0
+        : typeof shippingFee === 'number' && !isNaN(shippingFee) && shippingFee >= actualCourierCost
+        ? Math.round(shippingFee)
+        : actualCourierCost;
+      authShippingFee = couponRes.valid && couponRes.waivedShipping ? 0 : rawShip;
+      const maxAllowedDiscount = Math.max(0, authItemsTotalINR + authPackagingFee + authShippingFee - 1);
+      authDiscountAmount = couponRes.valid ? Math.min(couponRes.discountAmount, maxAllowedDiscount) : 0;
+      authCouponCode = couponRes.valid ? couponRes.code : undefined;
+      authAmountINR = roundCurrency(Math.max(1, authItemsTotalINR + authPackagingFee + authShippingFee - authDiscountAmount));
+    }
+
+    if (gatewayPaidPaise > 0) {
+      const expectedPaise = Math.round(authAmountINR * 100);
+      if (Math.abs(gatewayPaidPaise - expectedPaise) > 100) {
+        console.warn(`[Razorpay Amount Mismatch] Expected ${expectedPaise} paise, Gateway reported ${gatewayPaidPaise} paise.`);
+        return res.status(400).json({
+          verified: false,
+          error: 'Payment amount mismatch detected against server order total.',
+        });
+      }
+    }
+
+    const resolvedOrderNum = String(
+      sOrder?.orderNumber || orderNumber || rzpNotes.order_number || `AK-2026-${Math.floor(10000 + Math.random() * 90000)}`
+    ).trim();
+
+    const wasAlreadyPaid = String(sOrder?.paymentStatus || '').toLowerCase() === 'paid';
+    const preservedStatus =
+      wasAlreadyPaid && sOrder?.status && sOrder.status !== 'order_placed'
+        ? sOrder.status
+        : 'awaiting_maker_acceptance';
+
+    const authContext = await getOptionalAuthContext(req);
+    const orderToPersist = {
+      ...(sOrder || {}),
+      orderNumber: resolvedOrderNum,
+      customerId: sOrder?.customerId || authContext?.user?.id || null,
+      customerName: sOrder?.customerName || customerName || shippingAddress?.fullName || 'Artisan Customer',
+      customerEmail: sOrder?.customerEmail || customerEmail || authContext?.user?.email || '',
+      customerPhone: sOrder?.customerPhone || customerPhone || shippingAddress?.phone || '9876543210',
+      shippingAddress: sOrder?.shippingAddress || shippingAddress || {},
+      items: authItems,
+      amount: authAmountINR,
+      totalAmount: authAmountINR,
+      itemsTotal: authItemsTotalINR,
+      packagingFee: authPackagingFee,
+      shippingFee: authShippingFee,
+      discountAmount: authDiscountAmount,
+      couponCode: authCouponCode,
+      paymentGatewayOrderId: cleanRzpOrderId,
+      paymentGatewayPaymentId: cleanRzpPaymentId,
+      paymentStatus: 'paid',
+      paymentMethod: 'razorpay',
+      status: preservedStatus,
+      updatedAt: new Date().toISOString(),
+      statusHistory: [
+        ...(Array.isArray(sOrder?.statusHistory) ? sOrder.statusHistory : []),
+        ...(wasAlreadyPaid
+          ? []
+          : [
+              {
+                id: `pay_${Date.now()}`,
+                orderId: sOrder?.id || resolvedOrderNum,
+                fromStatus: sOrder?.status || 'order_placed',
+                toStatus: 'awaiting_maker_acceptance',
+                actorName: 'Razorpay Payment Gateway',
+                actorRole: 'system',
+                note: `Payment verified via Razorpay HMAC-SHA256 (Payment ID: ${cleanRzpPaymentId})`,
+                createdAt: new Date().toISOString(),
+              },
+            ]),
+      ],
+    };
+
+    const savedOrder = await persistOrderRecord(orderToPersist);
+    console.log(`✅ [Payment Verified] Order #${savedOrder.orderNumber} verified via Razorpay ID: ${cleanRzpPaymentId} | maker_share_amount: ₹${savedOrder.makerShareAmount}`);
+
+    if (!wasAlreadyPaid && authCouponCode && hasServiceRoleKey) {
+      incrementCouponUsage(supabaseAdmin, authCouponCode).catch(() => {});
+    }
+
+    let finalOrder = savedOrder;
+    if (!isValidUuid(finalOrder.makerId)) {
+      finalOrder = (await assignOrderToMaker(finalOrder.orderNumber, finalOrder)) || finalOrder;
+    }
+
+    autoBookShipmentForOrder(finalOrder.orderNumber, finalOrder).catch(() => {});
+
+    return res.json({ verified: true, paymentId: cleanRzpPaymentId, order: finalOrder });
   } catch (err: any) {
-    return res.status(500).json({ verified: false, error: err.message });
+    const status = err instanceof InvalidCatalogItemError ? 400 : 500;
+    return res.status(status).json({ verified: false, error: err.message });
   }
 });
 
 // -------------------------------------------------------------
 // API Route 3a: Record Failed or Cancelled Payment Attempt
-// Ensures failed/cancelled payments are never marked as paid
+// Ensures failed/cancelled payments are never marked as paid and paid orders cannot be downgraded
 // -------------------------------------------------------------
 app.post('/api/payment/record-failure', async (req: Request, res: Response) => {
   try {
@@ -2429,6 +2259,14 @@ app.post('/api/payment/record-failure', async (req: Request, res: Response) => {
         (await fetchOrderFromDbByRef(orderNumber));
 
       if (sOrder) {
+        const currentPayStatus = String(sOrder.paymentStatus || '').toLowerCase();
+        if (currentPayStatus === 'paid' || currentPayStatus === 'refunded') {
+          return res.status(409).json({
+            success: false,
+            error: 'Cannot record payment failure on an already completed order.',
+          });
+        }
+
         const updatedOrder = {
           ...sOrder,
           paymentStatus: 'failed',
@@ -2526,15 +2364,16 @@ app.post('/api/orders/calculate-total', async (req: Request, res: Response) => {
     const couponResult = couponCode
       ? await evaluateCouponAsync(couponCode, itemsTotal)
       : { valid: false, code: '', discountAmount: 0, message: '', waivedPackaging: false, waivedShipping: false };
-    const discountAmount = couponResult.valid ? couponResult.discountAmount : 0;
 
     const FIXED_PACKAGING_FEE = Math.max(0, Number(siteSettings.packagingFee ?? 30));
-    const packagingFee = couponResult.waivedPackaging ? 0 : FIXED_PACKAGING_FEE;
+    const packagingFee = couponResult.valid && couponResult.waivedPackaging ? 0 : FIXED_PACKAGING_FEE;
     const freeThreshold = Math.max(0, Number(siteSettings.freeShippingThreshold ?? 499));
     const baseShippingFee = Math.max(0, Number(siteSettings.shippingFee ?? 49));
     const rawShipping = freeThreshold > 0 && itemsTotal >= freeThreshold ? 0 : baseShippingFee;
-    const shippingFee = couponResult.waivedShipping ? 0 : rawShipping;
-    const grandTotal = Math.max(0, itemsTotal + packagingFee + shippingFee - discountAmount);
+    const shippingFee = couponResult.valid && couponResult.waivedShipping ? 0 : rawShipping;
+    const maxAllowedDiscount = Math.max(0, itemsTotal + packagingFee + shippingFee - 1);
+    const discountAmount = couponResult.valid ? Math.min(couponResult.discountAmount, maxAllowedDiscount) : 0;
+    const grandTotal = roundCurrency(Math.max(1, itemsTotal + packagingFee + shippingFee - discountAmount));
 
     return res.json({
       success: true,
@@ -2547,7 +2386,7 @@ app.post('/api/orders/calculate-total', async (req: Request, res: Response) => {
       makerShareAmount: breakdown.makerShareAmount,
       makerShares: breakdown.makerShares,
       validatedItems: breakdown.items,
-      couponApplied: discountAmount > 0 || couponResult.valid ? couponResult.code : null,
+      couponApplied: couponResult.valid ? couponResult.code : null,
       couponMessage: couponResult.message || '',
     });
   } catch (err: any) {
@@ -2711,17 +2550,44 @@ app.post('/api/orders', async (req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
     const orderData = req.body;
-    if (!orderData || (!orderData.orderNumber && !orderData.id)) {
-      return res.status(400).json({ success: false, error: 'Order payload is required.' });
+    if (!orderData || !orderData.orderNumber) {
+      return res.status(400).json({ success: false, error: 'Order number and payload are required.' });
+    }
+
+    const cleanOrderNumber = String(orderData.orderNumber).trim();
+    if (!/^[A-Za-z0-9_-]{4,40}$/.test(cleanOrderNumber)) {
+      return res.status(400).json({ success: false, error: 'Invalid order number format.' });
     }
 
     const authContext = await getOptionalAuthContext(req);
+
+    // Block overwriting existing paid/fulfilled orders or another user's pending order
+    const existingOrder =
+      SERVER_ORDERS.find((o) => String(o.orderNumber || '').toLowerCase() === cleanOrderNumber.toLowerCase()) ||
+      (await fetchOrderFromDbByRef(cleanOrderNumber));
+
+    if (existingOrder) {
+      const existingPayStatus = String(existingOrder.paymentStatus || '').toLowerCase();
+      if (existingPayStatus === 'paid' || existingPayStatus === 'refunded' || existingOrder.status !== 'order_placed') {
+        return res.status(409).json({
+          success: false,
+          error: 'This order is already finalized and cannot be modified via order creation.',
+        });
+      }
+      if (existingOrder.customerId && authContext?.user?.id !== existingOrder.customerId) {
+        return res.status(409).json({
+          success: false,
+          error: 'Order number conflict: please initiate a fresh checkout.',
+        });
+      }
+    }
+
     const items = Array.isArray(orderData.items) ? orderData.items : [];
     if (items.length === 0) {
       return res.status(400).json({ success: false, error: 'Order must contain at least one item.' });
     }
 
-    // Enforce server-authoritative pricing & coupon calculation on order submission
+    // Enforce server-authoritative pricing & coupon calculation
     const [breakdown, siteSettings] = await Promise.all([
       resolveOrderItemsAndCommission(items),
       loadWebsiteSettings(supabaseReadClient),
@@ -2730,31 +2596,75 @@ app.post('/api/orders', async (req: Request, res: Response) => {
     const couponResult = orderData.couponCode
       ? await evaluateCouponAsync(String(orderData.couponCode), itemsTotal)
       : { valid: false, code: '', discountAmount: 0, message: '', waivedPackaging: false, waivedShipping: false };
-    const discountAmount = couponResult.valid ? couponResult.discountAmount : 0;
-    const packagingFee = couponResult.waivedPackaging ? 0 : Math.max(0, Number(siteSettings.packagingFee ?? 30));
+    const packagingFee = couponResult.valid && couponResult.waivedPackaging ? 0 : Math.max(0, Number(siteSettings.packagingFee ?? 30));
     const freeThreshold = Math.max(0, Number(siteSettings.freeShippingThreshold ?? 499));
     const baseShippingFee = Math.max(0, Number(siteSettings.shippingFee ?? 49));
     const rawShipping = freeThreshold > 0 && itemsTotal >= freeThreshold ? 0 : baseShippingFee;
-    const shippingFee = couponResult.waivedShipping ? 0 : rawShipping;
-    const authoritativeGrandTotal = roundCurrency(Math.max(0, itemsTotal + packagingFee + shippingFee - discountAmount));
+    const shippingFee = couponResult.valid && couponResult.waivedShipping ? 0 : rawShipping;
+    const maxAllowedDiscount = Math.max(0, itemsTotal + packagingFee + shippingFee - 1);
+    const discountAmount = couponResult.valid ? Math.min(couponResult.discountAmount, maxAllowedDiscount) : 0;
+    const authoritativeGrandTotal = roundCurrency(Math.max(1, itemsTotal + packagingFee + shippingFee - discountAmount));
+
+    // Strictly whitelist fields and enforce unpaid initial status (never trust client paymentStatus/status)
+    const cleanAddr =
+      orderData.shippingAddress && typeof orderData.shippingAddress === 'object'
+        ? {
+            id: String(orderData.shippingAddress.id || ''),
+            fullName: String(orderData.shippingAddress.fullName || orderData.customerName || '').trim(),
+            phone: String(orderData.shippingAddress.phone || orderData.customerPhone || '').trim(),
+            pincode: String(orderData.shippingAddress.pincode || '').trim(),
+            buildingHouse: String(orderData.shippingAddress.buildingHouse || '').trim(),
+            streetAddress: String(orderData.shippingAddress.streetAddress || '').trim(),
+            landmark: String(orderData.shippingAddress.landmark || '').trim(),
+            city: String(orderData.shippingAddress.city || '').trim(),
+            state: String(orderData.shippingAddress.state || '').trim(),
+            country: 'India',
+          }
+        : {};
 
     const sanitizedPayload = {
-      ...orderData,
-      customerId: authContext?.user?.id || orderData.customerId,
+      orderNumber: cleanOrderNumber,
+      customerId: authContext?.user?.id || null,
+      customerName: String(orderData.customerName || cleanAddr.fullName || 'Artisan Customer').trim(),
+      customerEmail: String(authContext?.user?.email || orderData.customerEmail || '').trim(),
+      customerPhone: String(orderData.customerPhone || cleanAddr.phone || '9876543210').trim(),
+      shippingAddress: cleanAddr,
       items: breakdown.items,
       itemsTotal,
       packagingFee,
       shippingFee,
       discountAmount,
+      couponCode: couponResult.valid ? couponResult.code : undefined,
       amount: authoritativeGrandTotal,
       totalAmount: authoritativeGrandTotal,
       makerEarningPercent: breakdown.makerEarningPercent,
       makerShareAmount: breakdown.makerShareAmount,
       makerShares: breakdown.makerShares,
+      makerId: breakdown.primaryMakerId || undefined,
+      makerName: breakdown.primaryMakerName || 'Independent Artisan',
+      pickupPincode: String(orderData.pickupPincode || '110016').trim(),
+      courierName: String(orderData.courierName || 'NimbusPost Express Partner').trim(),
+      paymentStatus: 'pending',
+      paymentMethod: 'razorpay',
+      paymentGatewayOrderId: existingOrder?.paymentGatewayOrderId || null,
+      paymentGatewayPaymentId: null,
+      status: 'order_placed',
+      statusHistory: [
+        {
+          id: `init_${Date.now()}`,
+          orderId: cleanOrderNumber,
+          fromStatus: undefined,
+          toStatus: 'order_placed',
+          actorName: String(orderData.customerName || 'Customer').trim(),
+          actorRole: 'customer',
+          note: 'Order initialized awaiting verified Razorpay payment',
+          createdAt: new Date().toISOString(),
+        },
+      ],
     };
 
     const savedOrder = await persistOrderRecord(sanitizedPayload);
-    console.log(`[Order Saved to Central Stores] ${savedOrder.orderNumber} - Status: ${savedOrder.status} | Maker Share: ₹${savedOrder.makerShareAmount}`);
+    console.log(`[Pending Order Initialized] ${savedOrder.orderNumber} - Total: ₹${savedOrder.amount} | Maker Share: ₹${savedOrder.makerShareAmount}`);
     return res.status(201).json({ success: true, order: savedOrder });
   } catch (err: any) {
     console.error('❌ [POST /api/orders Failed]:', err.message);
@@ -3650,6 +3560,19 @@ app.post('/api/shipping/test-nimbuspost-auth', async (req: Request, res: Respons
 // -------------------------------------------------------------
 app.post(['/api/shipping/webhook', '/api/webhook/nimbuspost'], async (req: Request, res: Response) => {
   try {
+    const configuredSecret = (process.env.NIMBUSPOST_WEBHOOK_SECRET || '').trim();
+    if (configuredSecret) {
+      const providedSecret = String(
+        req.headers['x-nimbuspost-signature'] ||
+          req.headers['x-webhook-secret'] ||
+          req.headers['authorization']?.replace(/^Bearer\s+/i, '') ||
+          ''
+      ).trim();
+      if (providedSecret !== configuredSecret) {
+        return res.status(401).json({ error: 'Unauthorized shipping webhook request.' });
+      }
+    }
+
     const { current_status, status, awb, awb_number, order_number, order_id } = req.body;
     const targetOrderNumber = order_number || order_id;
     const targetAwb = awb || awb_number;
@@ -3683,6 +3606,9 @@ app.post(['/api/shipping/webhook', '/api/webhook/nimbuspost'], async (req: Reque
         ) || (await fetchOrderFromDbByRef(targetOrderNumber || targetAwb));
 
       if (orderMatch) {
+        if (String(orderMatch.paymentStatus || '').toLowerCase() !== 'paid' && newStatus !== 'cancelled') {
+          return res.status(409).json({ error: 'Cannot advance shipping status for an unpaid order.' });
+        }
         const prevStatus = orderMatch.status;
         const updated = {
           ...orderMatch,
@@ -3988,11 +3914,22 @@ app.post('/api/orders/update-status', async (req: Request, res: Response) => {
       return res.status(403).json({ error: 'Unauthorized: Order is assigned to another maker studio.' });
     }
 
-    let fromStatus = String(existing.status || currentStatus || 'order_placed').toLowerCase();
-    if (fromStatus === 'order_placed') fromStatus = 'awaiting_maker_acceptance';
+    const isMasterAdmin = verifiedRole === 'master_admin';
     const targetStatus = String(newStatus).toLowerCase();
 
-    const isMasterAdmin = verifiedRole === 'master_admin';
+    if (
+      !isMasterAdmin &&
+      String(existing.paymentStatus || '').toLowerCase() !== 'paid' &&
+      !['cancelled', 'maker_rejected', 'acceptance_timed_out'].includes(targetStatus)
+    ) {
+      return res.status(409).json({
+        error: 'Cannot fulfill an unpaid order. Payment verification is required first.',
+      });
+    }
+
+    let fromStatus = String(existing.status || currentStatus || 'order_placed').toLowerCase();
+    if (fromStatus === 'order_placed') fromStatus = 'awaiting_maker_acceptance';
+
     const allowedTargets = ALLOWED_ORDER_TRANSITIONS[fromStatus] || [];
 
     if (!isMasterAdmin && !allowedTargets.includes(targetStatus)) {
@@ -4062,15 +3999,15 @@ app.post('/api/orders/update-status', async (req: Request, res: Response) => {
           order_id: updatedOrderRecord.id,
           from_status: fromStatus,
           to_status: targetStatus,
-          actor_name: actorName || 'System',
-          actor_role: actorRole || 'system',
+          actor_name: verifiedName || 'System',
+          actor_role: verifiedRole || 'system',
           note: note || `Status transitioned from ${fromStatus} to ${targetStatus}`,
           created_at: new Date().toISOString(),
         });
       } catch {}
     }
 
-    console.log(`[Order Lifecycle] ${targetRef}: ${fromStatus} -> ${targetStatus} by ${actorName || actorRole}`);
+    console.log(`[Order Lifecycle] ${targetRef}: ${fromStatus} -> ${targetStatus} by ${verifiedName || verifiedRole}`);
 
     return res.json({
       success: true,
@@ -7584,12 +7521,12 @@ app.post('/api/admin/settings', async (req: Request, res: Response) => {
 app.get('/api/coupons', async (req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
-    const coupons = await loadCouponsList(supabaseReadClient);
+    const coupons = (await loadCouponsList(supabaseReadClient)).filter((c) => !isBlockedTestCoupon(c.code, c));
     const adminCheck = await verifyAdminAccess(req, 'promotions');
     if (adminCheck.authorized) {
       return res.json({ success: true, coupons });
     }
-    const publicSafe = coupons.filter((c) => c.isActive && !c.isTestCoupon).map((c) => ({
+    const publicSafe = coupons.filter((c) => c.isActive).map((c) => ({
       code: c.code,
       description: c.description,
       discountType: c.discountType,
@@ -7614,12 +7551,47 @@ app.post('/api/admin/coupons', async (req: Request, res: Response) => {
     if (action === 'upsert') {
       if (!coupon?.code) return res.status(400).json({ success: false, error: 'Coupon code is required.' });
       const cleanCode = String(coupon.code).trim().toUpperCase();
+      if (isBlockedTestCoupon(cleanCode, coupon)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Test coupon codes and test discount modes are strictly prohibited in production.',
+        });
+      }
+      const discountType = coupon.discountType === 'flat' ? 'flat' : 'percentage';
+      const discountValue = Number(coupon.discountValue || 0);
+      if (discountType === 'percentage' && (!Number.isFinite(discountValue) || discountValue <= 0 || discountValue > 90)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Percentage coupon discount must be between 1% and 90%.',
+        });
+      }
+      if (discountType === 'flat' && (!Number.isFinite(discountValue) || discountValue <= 0)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Flat coupon discount must be greater than ₹0.',
+        });
+      }
+
       const idx = current.findIndex((c) => (id && c.id === id) || c.code === cleanCode);
       const nextItem = {
         ...(idx >= 0 ? current[idx] : {}),
-        ...coupon,
         id: idx >= 0 ? current[idx].id : `cpn_${Date.now()}`,
         code: cleanCode,
+        description: String(coupon.description || '').trim(),
+        discountType,
+        discountValue,
+        minOrderAmount: Math.max(0, Number(coupon.minOrderAmount || 0)),
+        maxDiscountAmount:
+          coupon.maxDiscountAmount != null && Number(coupon.maxDiscountAmount) > 0
+            ? Number(coupon.maxDiscountAmount)
+            : null,
+        waivePackaging: Boolean(coupon.waivePackaging),
+        waiveShipping: Boolean(coupon.waiveShipping),
+        isActive: coupon.isActive !== false,
+        startDate: coupon.startDate || undefined,
+        expiryDate: coupon.expiryDate || undefined,
+        usageLimit:
+          coupon.usageLimit != null && Number(coupon.usageLimit) > 0 ? Number(coupon.usageLimit) : null,
       };
       if (idx >= 0) current[idx] = nextItem;
       else current.unshift(nextItem);
@@ -7638,6 +7610,7 @@ app.post('/api/admin/coupons', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: 'Invalid coupon action.' });
     }
 
+    await purgeBlockedTestCoupons(supabaseAdmin);
     const saved = await saveCouponsList(supabaseAdmin, current);
     await recordAdminAuditLog(supabaseAdmin, {
       actorId: access.user?.id,
@@ -9056,34 +9029,33 @@ app.post('/api/reviews', async (req: Request, res: Response) => {
 
     let verifiedPurchase = false;
     const cleanOrderNum = String(orderNumber || '').trim();
-    if (cleanOrderNum || authContext?.user?.id) {
+    if (authContext?.user?.id) {
       try {
         if (hasServiceRoleKey) {
-          let orderMatch: any = null;
+          let query = supabaseAdmin
+            .from('orders')
+            .select('id, order_number, status, shipping_address, order_items(product_id, product_title)')
+            .eq('customer_id', authContext.user.id);
           if (cleanOrderNum) {
-            const { data } = await supabaseAdmin
-              .from('orders')
-              .select('id, order_number, order_items(product_id, title)')
-              .ilike('order_number', cleanOrderNum)
-              .maybeSingle();
-            orderMatch = data;
-          } else if (authContext?.user?.id) {
-            const { data } = await supabaseAdmin
-              .from('orders')
-              .select('id, order_number, order_items(product_id, title)')
-              .eq('customer_id', authContext.user.id);
-            if (Array.isArray(data)) {
-              orderMatch = data.find((ord: any) =>
+            query = query.ilike('order_number', cleanOrderNum);
+          }
+          const { data } = await query;
+          if (Array.isArray(data)) {
+            const matchedOrder = data.find((ord: any) => {
+              const paySt = String(ord.shipping_address?._orderMeta?.paymentStatus || '').toLowerCase();
+              const isPaidOrDelivered = paySt === 'paid' || ['delivered', 'completed', 'accepted', 'in_production', 'shipment_booked', 'in_transit'].includes(String(ord.status || '').toLowerCase());
+              if (!isPaidOrDelivered) return false;
+              return (
                 Array.isArray(ord.order_items) &&
                 ord.order_items.some(
                   (it: any) =>
                     (productUuid && String(it.product_id) === String(productUuid)) ||
-                    (productTitle && String(it.title || '').toLowerCase() === String(productTitle).toLowerCase())
+                    (productTitle && String(it.product_title || '').toLowerCase() === String(productTitle).toLowerCase())
                 )
               );
-            }
+            });
+            if (matchedOrder) verifiedPurchase = true;
           }
-          if (orderMatch) verifiedPurchase = true;
         }
       } catch {}
     }
