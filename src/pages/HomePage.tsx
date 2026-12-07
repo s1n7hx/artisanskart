@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { motion } from 'motion/react';
 import {
   Sparkles,
   ArrowRight,
@@ -25,7 +24,8 @@ import {
 } from '../services/supabase';
 import { StorefrontProductCard } from '../components/StorefrontProductCard';
 import { CollectionShowcaseCard } from '../components/CollectionShowcaseCard';
-import { ScrollReveal, StaggerGrid, StaggerItem, CRAFT_EASE } from '../components/MotionPrimitives';
+import { ScrollReveal, StaggerGrid, StaggerItem } from '../components/MotionPrimitives';
+import { OptimizedImage } from '../components/OptimizedImage';
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
@@ -49,30 +49,46 @@ export const HomePage: React.FC = () => {
   const shippingFee = Number(websiteSettings?.shippingFee ?? 49);
   const packagingFee = Number(websiteSettings?.packagingFee ?? 30);
 
-  // Reload featured makers whenever live catalog or user directory changes
+  const catalogSignature = useMemo(
+    () => products.map((p) => `${p.id}:${p.makerId || ''}:${p.maker}`).join('|'),
+    [products]
+  );
+
+  // Load reviews once cleanly after initial frame
   useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      fetchProductReviewsApi()
+        .then((res) => {
+          if (active && Array.isArray(res.reviews)) {
+            setRecentReviews(res.reviews.slice(0, 3));
+          }
+        })
+        .catch(() => {});
+    }, 120);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  // Reload featured makers cleanly once catalog is present or directory updates
+  useEffect(() => {
+    if (!catalogSignature && usersList.length === 0) return;
     let active = true;
     fetchPublicMakers()
       .then((list) => {
         if (!active) return;
-        const approved = list.filter((m) => m.isApproved !== false);
-        const withProducts = approved.filter((m) => m.productsCount > 0);
+        const approved = list.filter((maker) => maker.isApproved !== false);
+        const withProducts = approved.filter((maker) => maker.productsCount > 0);
         setFeaturedMakers((withProducts.length > 0 ? withProducts : approved).slice(0, 3));
-      })
-      .catch(() => {});
-
-    fetchProductReviewsApi()
-      .then((res) => {
-        if (active && Array.isArray(res.reviews)) {
-          setRecentReviews(res.reviews.slice(0, 3));
-        }
       })
       .catch(() => {});
 
     return () => {
       active = false;
     };
-  }, [products, usersList]);
+  }, [catalogSignature, usersList.length]);
 
   const handleOpenMaker = () => {
     if (!currentUser) {
@@ -262,9 +278,12 @@ export const HomePage: React.FC = () => {
                   </div>
                   <div className="flex items-center gap-4 shrink-0">
                     {banner.imageUrl && (
-                      <img
+                      <OptimizedImage
                         src={banner.imageUrl}
                         alt={banner.title}
+                        optimizeWidth={160}
+                        width={80}
+                        height={80}
                         className="w-20 h-20 rounded-2xl object-cover border border-white/20 hidden sm:block"
                       />
                     )}
@@ -286,7 +305,7 @@ export const HomePage: React.FC = () => {
 
       case 'marketplace':
         return (
-          <section key="marketplace" className="max-w-7xl mx-auto px-4 md:px-8 space-y-12">
+          <section key="marketplace" className="below-fold-section max-w-7xl mx-auto px-4 md:px-8 space-y-12">
             <div>
               <ScrollReveal className="text-center mb-7">
                 <span className="inline-block badge-sage px-4 py-1 rounded-full text-xs font-semibold uppercase tracking-wider mb-3">
@@ -300,7 +319,7 @@ export const HomePage: React.FC = () => {
                 </p>
               </ScrollReveal>
 
-              {/* Dynamic Category Filter Pills with Sliding Terracotta Indicator */}
+              {/* Dynamic Category Filter Pills */}
               <div className="flex items-center sm:flex-wrap sm:justify-center gap-2 mb-9 overflow-x-auto no-scrollbar pb-1 px-1">
                 {categoryPills.map((cat) => {
                   const isActive = cat === homeCategory;
@@ -309,20 +328,13 @@ export const HomePage: React.FC = () => {
                       key={cat}
                       type="button"
                       onClick={() => setHomeCategory(cat)}
-                      className={`relative px-5 py-2 rounded-full text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                      className={`btn-press px-5 py-2 rounded-full text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-all duration-200 ${
                         isActive
-                          ? 'text-white'
+                          ? 'bg-[#C85A32] text-white shadow-sm'
                           : 'bg-white border border-[#e7e0d8] text-[#1E293B] hover:border-[#C85A32]/50'
                       }`}
                     >
-                      {isActive && (
-                        <motion.span
-                          layoutId="homeCategoryPill"
-                          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                          className="absolute inset-0 rounded-full bg-[#C85A32] shadow-sm -z-0"
-                        />
-                      )}
-                      <span className="relative z-10">{cat}</span>
+                      {cat}
                     </button>
                   );
                 })}
@@ -409,7 +421,7 @@ export const HomePage: React.FC = () => {
         return (
           <section
             key="collections"
-            className="bg-[#1E293B] rounded-[2.5rem] md:rounded-[3.5rem] px-4 md:px-10 py-16 md:py-22 text-white mx-2 sm:mx-4 md:mx-6 overflow-hidden"
+            className="below-fold-section bg-[#1E293B] rounded-[2.5rem] md:rounded-[3.5rem] px-4 md:px-10 py-16 md:py-22 text-white mx-2 sm:mx-4 md:mx-6 overflow-hidden"
           >
             <div className="max-w-6xl mx-auto">
               <ScrollReveal className="text-center mb-12 md:mb-14">
@@ -469,7 +481,7 @@ export const HomePage: React.FC = () => {
       case 'makers_directory':
         if (featuredMakers.length === 0) return null;
         return (
-          <section key="makers_directory" className="max-w-7xl mx-auto px-4 md:px-8">
+          <section key="makers_directory" className="below-fold-section max-w-7xl mx-auto px-4 md:px-8">
             <ScrollReveal className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
               <div>
                 <span className="text-xs font-semibold uppercase tracking-widest text-[#5c6a58]">
@@ -494,55 +506,57 @@ export const HomePage: React.FC = () => {
                 const showStudioLogo = Boolean(maker.hidePhoto && maker.studioLogoUrl);
                 return (
                   <StaggerItem key={maker.id || maker.slug}>
-                    <motion.div whileHover={{ y: -4 }} transition={{ duration: 0.22, ease: CRAFT_EASE }} className="h-full">
-                      <Link
-                        to={`/makers/${maker.slug}`}
-                        className="group bg-white rounded-2xl border border-[#e7e0d8] p-6 hover:border-[#C85A32]/50 hover:shadow-md transition flex flex-col justify-between space-y-4 h-full"
-                      >
-                        <div className="flex items-center gap-4">
-                          {showPersonalPhoto ? (
-                            <img
-                              src={maker.avatarUrl}
-                              alt={maker.name}
-                              className="w-14 h-14 rounded-full object-cover border border-[#e7e0d8] shrink-0 group-hover:scale-105 transition-transform duration-300"
-                              referrerPolicy="no-referrer"
-                            />
-                          ) : showStudioLogo ? (
-                            <img
-                              src={maker.studioLogoUrl}
-                              alt={maker.studio}
-                              className="w-14 h-14 rounded-full object-cover border border-[#e7e0d8] shrink-0 group-hover:scale-105 transition-transform duration-300"
-                              referrerPolicy="no-referrer"
-                            />
-                          ) : (
-                            <div className="w-14 h-14 rounded-full bg-[#C85A32]/10 border border-[#C85A32]/20 text-[#C85A32] text-2xl font-black flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform duration-300">
-                              {maker.name.charAt(0).toUpperCase()}
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C85A32]">
-                              {maker.craftSpecialty}
-                            </span>
-                            <h3 className="text-xl font-bold text-[#1E293B] group-hover:text-[#C85A32] transition truncate">
-                              {maker.name}
-                            </h3>
-                            <p className="text-xs text-slate-500 flex items-center gap-1 truncate">
-                              <Building2 className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">{maker.studio}</span>
-                            </p>
+                    <Link
+                      to={`/makers/${maker.slug}`}
+                      className="group card-hover bg-white rounded-2xl border border-[#e7e0d8] p-6 hover:border-[#C85A32]/50 transition flex flex-col justify-between space-y-4 h-full"
+                    >
+                      <div className="flex items-center gap-4">
+                        {showPersonalPhoto ? (
+                          <OptimizedImage
+                            src={maker.avatarUrl}
+                            alt={maker.name}
+                            optimizeWidth={96}
+                            width={56}
+                            height={56}
+                            className="w-14 h-14 rounded-full object-cover border border-[#e7e0d8] shrink-0 group-hover:scale-105 transition-transform duration-300"
+                          />
+                        ) : showStudioLogo ? (
+                          <OptimizedImage
+                            src={maker.studioLogoUrl}
+                            alt={maker.studio}
+                            optimizeWidth={96}
+                            width={56}
+                            height={56}
+                            className="w-14 h-14 rounded-full object-cover border border-[#e7e0d8] shrink-0 group-hover:scale-105 transition-transform duration-300"
+                          />
+                        ) : (
+                          <div className="w-14 h-14 rounded-full bg-[#C85A32]/10 border border-[#C85A32]/20 text-[#C85A32] text-2xl font-black flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform duration-300">
+                            {maker.name.charAt(0).toUpperCase()}
                           </div>
+                        )}
+                        <div className="min-w-0">
+                          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C85A32]">
+                            {maker.craftSpecialty}
+                          </span>
+                          <h3 className="text-xl font-bold text-[#1E293B] group-hover:text-[#C85A32] transition truncate">
+                            {maker.name}
+                          </h3>
+                          <p className="text-xs text-slate-500 flex items-center gap-1 truncate">
+                            <Building2 className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{maker.studio}</span>
+                          </p>
                         </div>
+                      </div>
 
-                        <div className="pt-3 border-t border-[#f0eae1] flex items-center justify-between text-xs font-bold text-slate-700 group-hover:text-[#C85A32] transition">
-                          <span>
-                            {maker.productsCount} {maker.productsCount === 1 ? 'Craft Listed' : 'Crafts Listed'}
-                          </span>
-                          <span className="inline-flex items-center gap-1">
-                            Visit Studio <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-1" />
-                          </span>
-                        </div>
-                      </Link>
-                    </motion.div>
+                      <div className="pt-3 border-t border-[#f0eae1] flex items-center justify-between text-xs font-bold text-slate-700 group-hover:text-[#C85A32] transition">
+                        <span>
+                          {maker.productsCount} {maker.productsCount === 1 ? 'Craft Listed' : 'Crafts Listed'}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          Visit Studio <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-1" />
+                        </span>
+                      </div>
+                    </Link>
                   </StaggerItem>
                 );
               })}
@@ -554,7 +568,7 @@ export const HomePage: React.FC = () => {
         return (
           <React.Fragment key="newsletter">
             {/* Fair Pricing & How It Works Section */}
-            <section className="max-w-7xl mx-auto px-4 md:px-8">
+            <section className="below-fold-section max-w-7xl mx-auto px-4 md:px-8">
               <ScrollReveal className="bg-white rounded-[2.5rem] border border-[#e7e0d8] p-6 sm:p-10 md:p-14 shadow-xs">
                 <div className="text-center max-w-2xl mx-auto mb-10">
                   <span className="inline-block badge-sage px-4 py-1 rounded-full text-xs font-semibold uppercase tracking-widest mb-3">
@@ -682,16 +696,14 @@ export const HomePage: React.FC = () => {
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-3 shrink-0">
-                  <motion.button
+                  <button
                     type="button"
-                    whileHover={{ y: -2 }}
-                    whileTap={{ scale: 0.97 }}
                     onClick={handleOpenMaker}
                     className="btn-terracotta text-xs md:text-sm font-semibold px-7 py-3.5 rounded-full flex items-center gap-2 cursor-pointer shadow-md"
                   >
                     <Sparkles className="w-4 h-4" />
                     <span>Apply as Maker</span>
-                  </motion.button>
+                  </button>
                   <Link
                     to="/makers"
                     className="btn-press bg-white border border-[#e7e0d8] text-[#1E293B] hover:border-[#1E293B] text-xs md:text-sm font-semibold px-7 py-3.5 rounded-full transition"

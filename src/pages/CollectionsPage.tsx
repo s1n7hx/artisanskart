@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { motion } from 'motion/react';
+import { m } from 'motion/react';
 import {
   Layers,
   Plus,
@@ -23,8 +23,13 @@ import { fetchAdminAllCollections, saveCollectionAction } from '../services/admi
 import { SEO } from '../components/SEO';
 import { StorefrontProductCard } from '../components/StorefrontProductCard';
 import { CollectionShowcaseCard } from '../components/CollectionShowcaseCard';
-import { CollectionEditorModal } from '../components/admin/CollectionEditorModal';
 import { ScrollReveal, StaggerGrid, StaggerItem } from '../components/MotionPrimitives';
+
+const CollectionEditorModal = lazy(() =>
+  import('../components/admin/CollectionEditorModal').then((mod) => ({
+    default: mod.CollectionEditorModal,
+  }))
+);
 
 export const CollectionsPage: React.FC = () => {
   const navigate = useNavigate();
@@ -337,7 +342,7 @@ export const CollectionsPage: React.FC = () => {
             }`}
           >
             {selectedColId === 'all' && (
-              <motion.span
+              <m.span
                 layoutId="collectionsFilterPill"
                 transition={{ type: 'spring', stiffness: 420, damping: 32 }}
                 className="absolute inset-0 rounded-full bg-[#1E293B]"
@@ -362,7 +367,7 @@ export const CollectionsPage: React.FC = () => {
                 }`}
               >
                 {isSelected && (
-                  <motion.span
+                  <m.span
                     layoutId="collectionsFilterPill"
                     transition={{ type: 'spring', stiffness: 420, damping: 32 }}
                     className="absolute inset-0 rounded-full bg-[#1E293B]"
@@ -588,18 +593,20 @@ export const CollectionsPage: React.FC = () => {
 
       {/* Unified Collection & Gallery Editor Modal */}
       {isEditorOpen && (
-        <CollectionEditorModal
-          isOpen={isEditorOpen}
-          initialCollection={editingCollection}
-          categories={cmsCategories || []}
-          products={products}
-          saving={isSaving}
-          onClose={() => {
-            setIsEditorOpen(false);
-            setEditingCollection(null);
-          }}
-          onSave={handleSaveEditor}
-        />
+        <Suspense fallback={null}>
+          <CollectionEditorModal
+            isOpen={isEditorOpen}
+            initialCollection={editingCollection}
+            categories={cmsCategories || []}
+            products={products}
+            saving={isSaving}
+            onClose={() => {
+              setIsEditorOpen(false);
+              setEditingCollection(null);
+            }}
+            onSave={handleSaveEditor}
+          />
+        </Suspense>
       )}
 
       {/* In-app Delete Confirmation Modal */}

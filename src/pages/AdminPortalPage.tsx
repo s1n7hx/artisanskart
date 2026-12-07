@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ShieldAlert, ArrowLeft, Lock } from 'lucide-react';
 import { useApp, MASTER_ADMIN_EMAIL } from '../context/AppContext';
@@ -10,25 +10,64 @@ import {
 import { fetchApprovedMakers, UserProfile } from '../services/supabase';
 import { SEO } from '../components/SEO';
 import { AdminLayout } from '../components/admin/AdminLayout';
-import { DashboardOverviewSection } from '../components/admin/DashboardOverviewSection';
-import { ProductCatalogSection } from '../components/admin/ProductCatalogSection';
-import { CategoriesCollectionsSection } from '../components/admin/CategoriesCollectionsSection';
-import { HomepageEditorSection } from '../components/admin/HomepageEditorSection';
-import { WebsiteContentCmsSection } from '../components/admin/WebsiteContentCmsSection';
-import { MakerManagementSection } from '../components/admin/MakerManagementSection';
-import { MakerApplicationsSection } from '../components/admin/MakerApplicationsSection';
-import { OrdersManagementSection } from '../components/admin/OrdersManagementSection';
-import { CustomerManagementSection } from '../components/admin/CustomerManagementSection';
-import { ReviewsRatingsSection } from '../components/admin/ReviewsRatingsSection';
-import { PromotionsCouponsSection } from '../components/admin/PromotionsCouponsSection';
-import { ShippingManagementSection } from '../components/admin/ShippingManagementSection';
-import { PaymentManagementSection } from '../components/admin/PaymentManagementSection';
-import { EmailSupportSection } from '../components/admin/EmailSupportSection';
-import { SeoManagementSection } from '../components/admin/SeoManagementSection';
-import { MediaLibrarySection } from '../components/admin/MediaLibrarySection';
-import { GlobalSettingsSection } from '../components/admin/GlobalSettingsSection';
-import { AdminPermissionsSection } from '../components/admin/AdminPermissionsSection';
-import { ActivityLogsSection } from '../components/admin/ActivityLogsSection';
+
+const DashboardOverviewSection = lazy(() =>
+  import('../components/admin/DashboardOverviewSection').then((m) => ({ default: m.DashboardOverviewSection }))
+);
+const ProductCatalogSection = lazy(() =>
+  import('../components/admin/ProductCatalogSection').then((m) => ({ default: m.ProductCatalogSection }))
+);
+const CategoriesCollectionsSection = lazy(() =>
+  import('../components/admin/CategoriesCollectionsSection').then((m) => ({ default: m.CategoriesCollectionsSection }))
+);
+const HomepageEditorSection = lazy(() =>
+  import('../components/admin/HomepageEditorSection').then((m) => ({ default: m.HomepageEditorSection }))
+);
+const WebsiteContentCmsSection = lazy(() =>
+  import('../components/admin/WebsiteContentCmsSection').then((m) => ({ default: m.WebsiteContentCmsSection }))
+);
+const MakerManagementSection = lazy(() =>
+  import('../components/admin/MakerManagementSection').then((m) => ({ default: m.MakerManagementSection }))
+);
+const MakerApplicationsSection = lazy(() =>
+  import('../components/admin/MakerApplicationsSection').then((m) => ({ default: m.MakerApplicationsSection }))
+);
+const OrdersManagementSection = lazy(() =>
+  import('../components/admin/OrdersManagementSection').then((m) => ({ default: m.OrdersManagementSection }))
+);
+const CustomerManagementSection = lazy(() =>
+  import('../components/admin/CustomerManagementSection').then((m) => ({ default: m.CustomerManagementSection }))
+);
+const ReviewsRatingsSection = lazy(() =>
+  import('../components/admin/ReviewsRatingsSection').then((m) => ({ default: m.ReviewsRatingsSection }))
+);
+const PromotionsCouponsSection = lazy(() =>
+  import('../components/admin/PromotionsCouponsSection').then((m) => ({ default: m.PromotionsCouponsSection }))
+);
+const ShippingManagementSection = lazy(() =>
+  import('../components/admin/ShippingManagementSection').then((m) => ({ default: m.ShippingManagementSection }))
+);
+const PaymentManagementSection = lazy(() =>
+  import('../components/admin/PaymentManagementSection').then((m) => ({ default: m.PaymentManagementSection }))
+);
+const EmailSupportSection = lazy(() =>
+  import('../components/admin/EmailSupportSection').then((m) => ({ default: m.EmailSupportSection }))
+);
+const SeoManagementSection = lazy(() =>
+  import('../components/admin/SeoManagementSection').then((m) => ({ default: m.SeoManagementSection }))
+);
+const MediaLibrarySection = lazy(() =>
+  import('../components/admin/MediaLibrarySection').then((m) => ({ default: m.MediaLibrarySection }))
+);
+const GlobalSettingsSection = lazy(() =>
+  import('../components/admin/GlobalSettingsSection').then((m) => ({ default: m.GlobalSettingsSection }))
+);
+const AdminPermissionsSection = lazy(() =>
+  import('../components/admin/AdminPermissionsSection').then((m) => ({ default: m.AdminPermissionsSection }))
+);
+const ActivityLogsSection = lazy(() =>
+  import('../components/admin/ActivityLogsSection').then((m) => ({ default: m.ActivityLogsSection }))
+);
 
 const ALL_SECTION_KEYS: AdminPermissionKey[] = ALL_ADMIN_PERMISSION_META.map((m) => m.key);
 
@@ -281,12 +320,20 @@ export const AdminPortalPage: React.FC = () => {
           permissions: usersList.length,
         }}
       >
-        {activeSection === 'overview' && (
-          <DashboardOverviewSection
-            onNavigateSection={handleSelectSection}
-            currencySymbol={currencySymbol}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="bg-white rounded-3xl border border-[#e7e0d8] p-10 animate-pulse space-y-4">
+              <div className="h-6 w-48 bg-[#e7e0d8]/70 rounded-full" />
+              <div className="h-32 w-full bg-[#FAF9F6] rounded-2xl border border-[#e7e0d8]" />
+            </div>
+          }
+        >
+          {activeSection === 'overview' && (
+            <DashboardOverviewSection
+              onNavigateSection={handleSelectSection}
+              currencySymbol={currencySymbol}
+            />
+          )}
 
         {activeSection === 'products' && (
           <ProductCatalogSection
@@ -432,7 +479,8 @@ export const AdminPortalPage: React.FC = () => {
           />
         )}
 
-        {activeSection === 'activity_logs' && <ActivityLogsSection />}
+          {activeSection === 'activity_logs' && <ActivityLogsSection />}
+        </Suspense>
       </AdminLayout>
     </>
   );

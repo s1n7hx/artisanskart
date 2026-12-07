@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { motion } from 'motion/react';
 import { ArrowRight, ArrowUp, ArrowDown, Edit2, Eye, EyeOff, Trash2, Layers } from 'lucide-react';
 import type {
   CollectionAspectRatio,
@@ -8,7 +7,7 @@ import type {
   CollectionItem,
   Product,
 } from '../types';
-import { CRAFT_EASE } from './MotionPrimitives';
+import { OptimizedImage } from './OptimizedImage';
 
 export interface CollectionShowcaseCardProps {
   collection: CollectionItem;
@@ -151,11 +150,12 @@ const GalleryImageFrame: React.FC<GalleryImageFrameProps> = ({
         surface === 'navy' ? 'bg-[#151E2C]' : 'bg-[#F3EFE9]'
       } ${onClick ? 'cursor-pointer' : ''}`}
     >
-      <img
+      <OptimizedImage
         src={src}
         alt={alt}
-        loading="lazy"
-        referrerPolicy="no-referrer"
+        optimizeWidth={640}
+        responsiveWidths={[320, 480, 640]}
+        sizes="(max-width: 768px) 92vw, 480px"
         onError={() => setFailed(true)}
         className={`w-full h-full block object-cover ${objectPosClass} transition-transform duration-500 ease-out group-hover:scale-[1.03]`}
       />
@@ -246,10 +246,12 @@ export const CollectionShowcaseCard: React.FC<CollectionShowcaseCardProps> = ({
                       : 'border-[#e7e0d8] opacity-70 hover:opacity-100'
                   }`}
                 >
-                  <img
+                  <OptimizedImage
                     src={imgUrl}
                     alt={`${collection.title} preview ${i + 1}`}
-                    referrerPolicy="no-referrer"
+                    optimizeWidth={96}
+                    width={48}
+                    height={40}
                     className={`w-full h-full object-cover ${objectPosClass}`}
                   />
                 </button>
@@ -333,10 +335,8 @@ export const CollectionShowcaseCard: React.FC<CollectionShowcaseCardProps> = ({
   };
 
   return (
-    <motion.article
-      whileHover={{ y: -3 }}
-      transition={{ duration: 0.22, ease: CRAFT_EASE }}
-      className={`group rounded-3xl p-5 sm:p-7 flex flex-col justify-between h-full min-w-0 transition-colors ${
+    <article
+      className={`group card-hover rounded-3xl p-5 sm:p-7 flex flex-col justify-between h-full min-w-0 transition-colors ${
         isDark
           ? 'bg-[#243146]/70 border border-white/15 hover:border-white/30 text-white'
           : isDraft
@@ -522,6 +522,6 @@ export const CollectionShowcaseCard: React.FC<CollectionShowcaseCardProps> = ({
           </div>
         )}
       </div>
-    </motion.article>
+    </article>
   );
 };

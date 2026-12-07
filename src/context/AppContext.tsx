@@ -28,7 +28,6 @@ import {
 import {
   WordPressConfig,
   DEFAULT_WP_CONFIG,
-  fetchWordPressContent,
 } from '../services/wordpress';
 import { updateOrderStatusWithLifecycle, mapSupabaseOrderRowToOrder, getStoredOrders } from '../services/ecommerce';
 import { fetchSiteBundle } from '../services/adminApi';
@@ -58,6 +57,7 @@ import {
 
 interface AppContextType {
   products: Product[];
+  productsLoaded: boolean;
   orders: Order[];
   makerEarningPercent: number;
   updateMakerEarningPercent: (percent: number) => Promise<void>;
@@ -149,6 +149,7 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 const LOCAL_STORAGE_PRODUCTS_KEY = 'artisanskart_custom_products_v1';
+const LOCAL_STORAGE_SITE_BUNDLE_KEY = 'artisanskart_site_bundle_v1';
 const LOCAL_STORAGE_HERO_KEY = 'artisanskart_hero_content_v4';
 const LOCAL_STORAGE_ANIMATION_KEY = 'artisanskart_animation_settings_v1';
 const LOCAL_STORAGE_USER_KEY = 'artisanskart_current_user_v1';
@@ -548,14 +549,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
+  // Hydrate storefront state optimistically from last verified cache while live bundle syncs
+  const cachedBundleSnapshot = React.useMemo(() => {
+    try {
+      const raw = localStorage.getItem(LOCAL_STORAGE_SITE_BUNDLE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
   // Load authoritative products from Supabase / server API
-  const [products, setProducts] = useState<Product[]>([]);
-  const [websiteSettings, setWebsiteSettings] = useState<WebsiteSettings>(DEFAULT_WEBSITE_SETTINGS_CLIENT);
-  const [homepageConfig, setHomepageConfig] = useState<HomepageConfig>(DEFAULT_HOMEPAGE_CONFIG_CLIENT);
-  const [navigationLinks, setNavigationLinks] = useState<NavigationLinkItem[]>(DEFAULT_NAVIGATION_LINKS_CLIENT);
-  const [categories, setCategories] = useState<CategoryItem[]>(DEFAULT_CATEGORIES_CLIENT);
-  const [collections, setCollections] = useState<CollectionItem[]>(DEFAULT_COLLECTIONS_CLIENT);
-  const [cmsPages, setCmsPages] = useState<Record<string, CmsPageRecord>>(DEFAULT_CMS_PAGES_CLIENT);
+  const [products, setProducts] = useState<Product[]>(() => {
+    try {
+      const saved = localStorage.getItem(LOCAL_STORAGE_PRODUCTS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+  const [productsLoaded, setProductsLoaded] = useState<boolean>(() => products.length > 0);
+  const [websiteSettings, setWebsiteSettings] = useState<WebsiteSettings>(
+    () => cachedBundleSnapshot?.websiteSettings || DEFAULT_WEBSITE_SETTINGS_CLIENT
+  );
+  const [homepageConfig, setHomepageConfig] = useState<HomepageConfig>(
+    () => cachedBundleSnapshot?.homepageConfig || DEFAULT_HOMEPAGE_CONFIG_CLIENT
+  );
+  const [navigationLinks, setNavigationLinks] = useState<NavigationLinkItem[]>(
+    () =>
+      Array.isArray(cachedBundleSnapshot?.navigationLinks) && cachedBundleSnapshot.navigationLinks.length > 0
+        ? cachedBundleSnapshot.navigationLinks
+        : DEFAULT_NAVIGATION_LINKS_CLIENT
+  );
+  const [categories, setCategories] = useState<CategoryItem[]>(
+    () =>
+      Array.isArray(cachedBundleSnapshot?.categories) && cachedBundleSnapshot.categories.length > 0
+        ? cachedBundleSnapshot.categories
+        : DEFAULT_CATEGORIES_CLIENT
+  );
+  const [collections, setCollections] = useState<CollectionItem[]>(
+    () =>
+      Array.isArray(cachedBundleSnapshot?.collections) && cachedBundleSnapshot.collections.length > 0
+        ? cachedBundleSnapshot.collections
+        : DEFAULT_COLLECTIONS_CLIENT
+  );
+  const [cmsPages, setCmsPages] = useState<Record<string, CmsPageRecord>>(
+    () => cachedBundleSnapshot?.cmsPages || DEFAULT_CMS_PAGES_CLIENT
+  );
 
   const [heroContent, setHeroContent] = useState<HeroContent>(() => {
     try {
@@ -568,11 +610,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         localStorage.setItem(LOCAL_STORAGE_HERO_KEY, JSON.stringify(sanitized));
         return sanitized;
       }
+      if (cachedBundleSnapshot?.homepageConfig?.hero) {
+        return sanitizeHeroContent(cachedBundleSnapshot.homepageConfig.hero);
+      }
     } catch (e) {}
     return DEFAULT_HERO_CONTENT;
   });
 
-  const [isHeroLoaded, setIsHeroLoaded] = useState<boolean>(false);
+  const [isHeroLoaded, setIsHeroLoaded] = useState<boolean>(true);
 
   const [makerEarningPercent, setMakerEarningPercent] = useState<number>(() => {
     try {
@@ -581,6 +626,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (e) {}
     return 65;
   });
+
+  const [marketplaceStats, setMarketplaceStats] = useState<MarketplaceStats | null>(
+    () => cachedBundleSnapshot?.stats || null
+  );
 
   const updateMakerEarningPercent = async (percent: number) => {
     const clamped = Math.max(5, Math.min(95, Math.round(percent)));
@@ -592,49 +641,79 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast(`Maker earning share updated to ${clamped}%!`, 'sparkles');
   };
 
-  const refreshSiteBundle = async () => {
-    try {
-      const bundle = await fetchSiteBundle();
-      if (!bundle) return;
-      if (bundle.websiteSettings) setWebsiteSettings(bundle.websiteSettings);
-      if (bundle.homepageConfig) {
-        setHomepageConfig(bundle.homepageConfig);
-        if (bundle.homepageConfig.hero) {
-          const sanitizedHero = sanitizeHeroContent(bundle.homepageConfig.hero);
-          setHeroContent(sanitizedHero);
-          try {
-            localStorage.setItem(LOCAL_STORAGE_HERO_KEY, JSON.stringify(sanitizedHero));
-          } catch {}
-        }
-      }
-      if (Array.isArray(bundle.navigationLinks) && bundle.navigationLinks.length > 0) {
-        setNavigationLinks(bundle.navigationLinks);
-      }
-      if (Array.isArray(bundle.categories) && bundle.categories.length > 0) {
-        setCategories(bundle.categories);
-      }
-      if (Array.isArray(bundle.collections) && bundle.collections.length > 0) {
-        setCollections(bundle.collections);
-      }
-      if (bundle.cmsPages && Object.keys(bundle.cmsPages).length > 0) {
-        setCmsPages((prev) => ({ ...prev, ...bundle.cmsPages }));
-      }
-      if (typeof bundle.makerEarningPercent === 'number' && bundle.makerEarningPercent > 0) {
-        setMakerEarningPercent(bundle.makerEarningPercent);
+  const applySiteBundle = (bundle: Awaited<ReturnType<typeof fetchSiteBundle>>) => {
+    if (!bundle) return false;
+    if (bundle.websiteSettings) setWebsiteSettings(bundle.websiteSettings);
+    if (bundle.homepageConfig) {
+      setHomepageConfig(bundle.homepageConfig);
+      if (bundle.homepageConfig.hero) {
+        const sanitizedHero = sanitizeHeroContent(bundle.homepageConfig.hero);
+        setHeroContent(sanitizedHero);
         try {
-          localStorage.setItem('artisanskart_maker_earning_percent_v1', String(bundle.makerEarningPercent));
+          localStorage.setItem(LOCAL_STORAGE_HERO_KEY, JSON.stringify(sanitizedHero));
         } catch {}
       }
+    }
+    if (Array.isArray(bundle.navigationLinks) && bundle.navigationLinks.length > 0) {
+      setNavigationLinks(bundle.navigationLinks);
+    }
+    if (Array.isArray(bundle.categories) && bundle.categories.length > 0) {
+      setCategories(bundle.categories);
+    }
+    if (Array.isArray(bundle.collections) && bundle.collections.length > 0) {
+      setCollections(bundle.collections);
+    }
+    if (bundle.cmsPages && Object.keys(bundle.cmsPages).length > 0) {
+      setCmsPages((prev) => ({ ...prev, ...bundle.cmsPages }));
+    }
+    if (typeof bundle.makerEarningPercent === 'number' && bundle.makerEarningPercent > 0) {
+      setMakerEarningPercent(bundle.makerEarningPercent);
+      try {
+        localStorage.setItem('artisanskart_maker_earning_percent_v1', String(bundle.makerEarningPercent));
+      } catch {}
+    }
+    if (bundle.stats) {
+      setMarketplaceStats(bundle.stats);
+    }
+    const persistBundleCache = () => {
+      try {
+        localStorage.setItem(
+          LOCAL_STORAGE_SITE_BUNDLE_KEY,
+          JSON.stringify({
+            websiteSettings: bundle.websiteSettings,
+            homepageConfig: bundle.homepageConfig,
+            navigationLinks: bundle.navigationLinks,
+            categories: bundle.categories,
+            collections: bundle.collections,
+            cmsPages: bundle.cmsPages,
+            stats: bundle.stats,
+          })
+        );
+      } catch {}
+    };
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      (window as any).requestIdleCallback(persistBundleCache, { timeout: 1200 });
+    } else {
+      setTimeout(persistBundleCache, 0);
+    }
+    return true;
+  };
+
+  const refreshSiteBundle = async (fresh = true) => {
+    try {
+      const bundle = await fetchSiteBundle(fresh);
+      return applySiteBundle(bundle);
     } catch (err) {
       console.warn('Site bundle fetch notice:', err);
+      return false;
     }
   };
 
   const refreshCatalogAndMakers = async (includeHidden = false) => {
     try {
       const [remoteProducts, stats, remoteProfiles] = await Promise.all([
-        fetchSupabaseProducts(includeHidden),
-        fetchMarketplaceStats().catch(() => null),
+        fetchSupabaseProducts(includeHidden, true),
+        fetchMarketplaceStats(true).catch(() => null),
         fetchAllProfiles().catch(() => []),
       ]);
       if (Array.isArray(remoteProducts)) {
@@ -654,44 +733,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // On mount, pull live CMS settings, site-bundle & catalog from Supabase and listen for Supabase auth events
+  // On mount, pull live CMS settings, site-bundle & catalog in parallel and listen for Supabase auth events
   useEffect(() => {
     async function initSupabaseData() {
       try {
-        await refreshSiteBundle();
-        const remoteHero = await fetchHeroCmsContent();
-        if (remoteHero) {
-          const sanitized = sanitizeHeroContent(remoteHero);
-          setHeroContent(sanitized);
-          try {
-            localStorage.setItem(LOCAL_STORAGE_HERO_KEY, JSON.stringify(sanitized));
-          } catch {}
-          const rawHeroStr = JSON.stringify(remoteHero);
-          if (
-            /student/i.test(rawHeroStr) ||
-            /crafted\s*by\s*students?/i.test(rawHeroStr) ||
-            /loved\s*by\s*you/i.test(rawHeroStr)
-          ) {
-            saveHeroCmsContent(sanitized).catch(() => {});
+        const [bundleResult, remoteProducts] = await Promise.all([
+          fetchSiteBundle(false),
+          fetchSupabaseProducts(false),
+        ]);
+
+        const bundleApplied = applySiteBundle(bundleResult);
+        if (!bundleApplied) {
+          const [remoteHero, remotePlatform] = await Promise.all([
+            fetchHeroCmsContent(),
+            fetchPlatformSettings(),
+          ]);
+          if (remoteHero) {
+            const sanitized = sanitizeHeroContent(remoteHero);
+            setHeroContent(sanitized);
+            try {
+              localStorage.setItem(LOCAL_STORAGE_HERO_KEY, JSON.stringify(sanitized));
+            } catch {}
+          }
+          if (remotePlatform?.makerEarningPercent) {
+            setMakerEarningPercent(remotePlatform.makerEarningPercent);
+            try {
+              localStorage.setItem('artisanskart_maker_earning_percent_v1', String(remotePlatform.makerEarningPercent));
+            } catch {}
           }
         }
-        const remotePlatform = await fetchPlatformSettings();
-        if (remotePlatform?.makerEarningPercent) {
-          setMakerEarningPercent(remotePlatform.makerEarningPercent);
-          try {
-            localStorage.setItem('artisanskart_maker_earning_percent_v1', String(remotePlatform.makerEarningPercent));
-          } catch {}
-        }
-        const remoteProducts = await fetchSupabaseProducts(false);
+
         if (Array.isArray(remoteProducts)) {
           setProducts(remoteProducts);
-          try {
-            localStorage.setItem(LOCAL_STORAGE_PRODUCTS_KEY, JSON.stringify(remoteProducts));
-          } catch {}
+          setTimeout(() => {
+            try {
+              localStorage.setItem(LOCAL_STORAGE_PRODUCTS_KEY, JSON.stringify(remoteProducts));
+            } catch {}
+          }, 0);
         }
       } catch (err) {
         console.warn('Supabase background fetch notice:', err);
       } finally {
+        setProductsLoaded(true);
         setIsHeroLoaded(true);
       }
     }
@@ -739,16 +822,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCurrentUser(userAccount);
     };
 
-    // 1. Initial Supabase session verification directly via getUser() and server-authoritative sync
+    // 1. Check local session first so anonymous visitors skip unnecessary auth network round-trips
     async function verifyInitialSession() {
       try {
-        let activeUser = (await supabase.auth.getUser()).data.user;
-        if (!activeUser) {
-          activeUser = (await supabase.auth.getSession()).data.session?.user || null;
-        }
-        if (activeUser) {
-          await syncAuthenticatedAccount(activeUser);
-        }
+        const sessionUser = (await supabase.auth.getSession()).data.session?.user || null;
+        if (!sessionUser) return;
+        const verifiedUser = (await supabase.auth.getUser().catch(() => null))?.data?.user || sessionUser;
+        await syncAuthenticatedAccount(verifiedUser);
       } catch (err) {
         console.warn('Initial session verification notice:', err);
       }
@@ -863,6 +943,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   useEffect(() => {
+    if (!currentUser?.id) return;
     refreshOrders();
   }, [currentUser?.id, userRole]);
 
@@ -905,16 +986,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {}
   }, [wishlist]);
 
-  const [marketplaceStats, setMarketplaceStats] = useState<MarketplaceStats | null>(null);
-
   const refreshMarketplaceStats = async () => {
-    const stats = await fetchMarketplaceStats();
+    const stats = await fetchMarketplaceStats(true);
     if (stats) setMarketplaceStats(stats);
   };
-
-  useEffect(() => {
-    refreshMarketplaceStats();
-  }, []);
 
   const [activeCategory, setActiveCategory] = useState<string>('All');
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -1112,6 +1187,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const activeUrl = overrideUrl || wpConfig.url;
     if (!activeUrl) return false;
     updateWpConfig({ status: 'syncing' });
+    const { fetchWordPressContent } = await import('../services/wordpress');
     const result = await fetchWordPressContent({ ...wpConfig, url: activeUrl });
     if (result.success && result.products.length > 0) {
       setProducts((prev) => {
@@ -1317,6 +1393,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cmsPages,
         refreshSiteBundle,
         refreshCatalogAndMakers,
+        productsLoaded,
       }}
     >
       {children}

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { maskEmail } from '../types';
+import { getOptimizedImageUrl } from '../utils/imageOptimizer';
 
 export const AuthModal: React.FC = () => {
   const navigate = useNavigate();
@@ -62,8 +63,11 @@ export const AuthModal: React.FC = () => {
         <div className="text-center mb-6">
           <div className="w-14 h-14 rounded-2xl overflow-hidden border border-slate-200 shadow-md mx-auto mb-3 bg-white flex items-center justify-center">
             <img
-              src="/assets/aistudio/Elegant_Copper_Ribbon_Monogram_A_be868c52.png"
+              src={getOptimizedImageUrl('/assets/aistudio/Elegant_Copper_Ribbon_Monogram_A_be868c52.png', 96)}
               alt="ArtisansKart Logo"
+              width={56}
+              height={56}
+              decoding="async"
               className="w-full h-full object-cover"
             />
           </div>

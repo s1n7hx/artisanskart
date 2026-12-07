@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && node scripts/build-theme.js",
-    "build:theme": "vite build && node scripts/build-theme.js",
+    "build": "NODE_ENV=production vite build && node scripts/build-theme.js",
+    "build:theme": "NODE_ENV=production vite build && node scripts/build-theme.js",
     "start": "tsx server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
@@ -17,7 +17,9 @@
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.116.0",
     "@tailwindcss/vite": "^4.1.14",
+    "@types/compression": "^1.8.1",
     "@vitejs/plugin-react": "^5.0.4",
+    "compression": "^1.8.2",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "jszip": "^3.10.1",
@@ -29,6 +31,7 @@
     "react-dom": "^19.0.1",
     "react-easy-crop": "^6.2.4",
     "react-router-dom": "^7.18.3",
+    "sharp": "^0.35.6",
     "vite": "^6.2.3"
   },
   "devDependencies": {

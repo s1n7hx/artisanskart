@@ -1,8 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { motion, useScroll, useTransform } from 'motion/react';
+import React, { useEffect, useRef } from 'react';
 import { Sparkles, ShoppingBasket, PencilRuler, Flame, Edit2, ArrowRight } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { CRAFT_EASE } from './MotionPrimitives';
+import { OptimizedImage } from './OptimizedImage';
 
 interface HeroProps {
   onExploreMarketplace: () => void;
@@ -18,7 +17,6 @@ const FALLBACK_HERO_SVG =
 export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSignup }) => {
   const {
     heroContent,
-    isHeroLoaded,
     animationSettings,
     setIsWpModalOpen,
     userRole,
@@ -32,38 +30,11 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
   const leftElRef = useRef<HTMLDivElement>(null);
   const rightElRef = useRef<HTMLDivElement>(null);
 
-  const { scrollYProgress } = useScroll({
-    target: sectionRef,
-    offset: ['start start', 'end start'],
-  });
-  const stageScrollY = useTransform(scrollYProgress, [0, 1], [0, 36]);
-  const ringRotate = useTransform(scrollYProgress, [0, 1], [0, 28]);
-
-  const [mainLoaded, setMainLoaded] = useState(false);
-  const [leftLoaded, setLeftLoaded] = useState(false);
-  const [rightLoaded, setRightLoaded] = useState(false);
-
-  const prevMainRef = useRef(heroContent.mainImage);
-  const prevLeftRef = useRef(heroContent.leftImage);
-  const prevRightRef = useRef(heroContent.rightImage);
-
-  useEffect(() => {
-    if (prevMainRef.current !== heroContent.mainImage) {
-      prevMainRef.current = heroContent.mainImage;
-      setMainLoaded(false);
-    }
-    if (prevLeftRef.current !== heroContent.leftImage) {
-      prevLeftRef.current = heroContent.leftImage;
-      setLeftLoaded(false);
-    }
-    if (prevRightRef.current !== heroContent.rightImage) {
-      prevRightRef.current = heroContent.rightImage;
-      setRightLoaded(false);
-    }
-  }, [heroContent.mainImage, heroContent.leftImage, heroContent.rightImage]);
-
   useEffect(() => {
     if (!animationSettings.enableMagnet) return;
+    if (typeof window !== 'undefined' && window.matchMedia && !window.matchMedia('(pointer: fine)').matches) {
+      return;
+    }
 
     const stage = stageRef.current;
     const mainEl = mainElRef.current;
@@ -111,7 +82,7 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
       }
     };
 
-    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mousemove', handleMouseMove, { passive: true });
     return () => window.removeEventListener('mousemove', handleMouseMove);
   }, [animationSettings.enableMagnet]);
 
@@ -164,22 +135,12 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
 
       <div className="max-w-7xl mx-auto w-full grid md:grid-cols-2 gap-10 items-center">
         <div>
-          <motion.span
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45, ease: CRAFT_EASE }}
-            className="inline-flex items-center gap-1.5 badge-sage px-4 py-1.5 rounded-full text-xs font-semibold uppercase tracking-wider mb-5"
-          >
+          <span className="inline-flex items-center gap-1.5 badge-sage px-4 py-1.5 rounded-full text-xs font-semibold uppercase tracking-wider mb-5">
             <Sparkles className="w-3.5 h-3.5" />
             <span>{displayBadge || "India's Marketplace for Independent Handmade Creators"}</span>
-          </motion.span>
+          </span>
 
-          <motion.h1
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, delay: 0.06, ease: CRAFT_EASE }}
-            className="hero-heading heading-balance font-black uppercase leading-[0.95] tracking-tight text-4xl sm:text-5xl lg:text-[3.75rem] text-[#1E293B]"
-          >
+          <h1 className="hero-heading heading-balance font-black uppercase leading-[0.95] tracking-tight text-4xl sm:text-5xl lg:text-[3.75rem] text-[#1E293B]">
             {displayH1}
             {displayH2 && (
               <>
@@ -193,44 +154,30 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
                 {displayH3}
               </>
             )}
-          </motion.h1>
+          </h1>
 
-          <motion.p
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, delay: 0.14, ease: CRAFT_EASE }}
-            className="mt-5 max-w-lg text-slate-600 font-normal text-base md:text-lg leading-relaxed"
-          >
+          <p className="mt-5 max-w-lg text-slate-600 font-normal text-base md:text-lg leading-relaxed">
             {displaySubhead}
-          </motion.p>
+          </p>
 
-          <motion.div
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, delay: 0.2, ease: CRAFT_EASE }}
-            className="mt-8 flex flex-wrap items-center gap-3"
-          >
-            <motion.button
+          <div className="mt-8 flex flex-wrap items-center gap-3">
+            <button
               type="button"
-              whileHover={{ y: -2 }}
-              whileTap={{ scale: 0.97 }}
               onClick={onExploreMarketplace}
               className="group btn-terracotta font-semibold px-7 py-3.5 rounded-full text-sm md:text-base flex items-center gap-2 cursor-pointer shadow-sm"
             >
               <ShoppingBasket className="w-4 h-4" />
               <span>Explore Marketplace</span>
               <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-1" />
-            </motion.button>
-            <motion.button
+            </button>
+            <button
               type="button"
-              whileHover={{ y: -2 }}
-              whileTap={{ scale: 0.97 }}
               onClick={onOpenMakerSignup}
-              className="font-semibold px-7 py-3.5 rounded-full text-sm md:text-base border-2 border-[#1E293B]/20 text-[#1E293B] hover:bg-[#1E293B]/5 hover:border-[#1E293B]/40 flex items-center gap-2 cursor-pointer transition"
+              className="btn-press font-semibold px-7 py-3.5 rounded-full text-sm md:text-base border-2 border-[#1E293B]/20 text-[#1E293B] hover:bg-[#1E293B]/5 hover:border-[#1E293B]/40 hover:-translate-y-0.5 flex items-center gap-2 cursor-pointer transition-all duration-200"
             >
               <PencilRuler className="w-4 h-4" />
               <span>Become a Maker</span>
-            </motion.button>
+            </button>
             {(userRole === 'admin' || userRole === 'master_admin') && (
               <button
                 type="button"
@@ -242,15 +189,10 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
                 <span>Edit Hero</span>
               </button>
             )}
-          </motion.div>
+          </div>
 
           {/* Factual Stats Strip */}
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, delay: 0.28, ease: CRAFT_EASE }}
-            className="mt-10 pt-7 border-t border-[#e7e0d8] flex flex-wrap gap-8 sm:gap-10"
-          >
+          <div className="mt-10 pt-7 border-t border-[#e7e0d8] flex flex-wrap gap-8 sm:gap-10">
             <div>
               <p className="text-2xl sm:text-3xl font-black text-[#C85A32] tabular-nums">90%</p>
               <p className="text-xs text-slate-500 font-medium mt-0.5">Of Agreed Base Price</p>
@@ -269,49 +211,35 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
                 {liveStudiosCount > 0 ? 'Active Creator Studios' : 'Courier Delivery'}
               </p>
             </div>
-          </motion.div>
+          </div>
         </div>
 
-        {/* Hero Collage Stage with Scroll-Linked Depth */}
-        <motion.div
-          style={{ y: stageScrollY }}
-          initial={{ opacity: 0, scale: 0.96 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.65, delay: 0.1, ease: CRAFT_EASE }}
-        >
+        {/* Hero Collage Stage */}
+        <div>
           <div
             ref={stageRef}
             id="heroCollageStage"
             className="relative h-[410px] sm:h-[460px] md:h-[520px] flex items-center justify-center group overflow-hidden max-w-full"
           >
-            <motion.div
-              style={{ rotate: ringRotate }}
-              className="absolute w-[300px] sm:w-[370px] md:w-[430px] h-[300px] sm:h-[370px] md:h-[430px] rounded-full border border-dashed border-[#C85A32]/25 pointer-events-none"
-            />
+            <div className="absolute w-[300px] sm:w-[370px] md:w-[430px] h-[300px] sm:h-[370px] md:h-[430px] rounded-full border border-dashed border-[#C85A32]/25 pointer-events-none" />
 
             {/* Top-Left Satellite */}
             <div
               ref={leftElRef}
               id="magnetHeroLeft"
-              className="magnet-el absolute top-4 left-2 sm:left-5 md:left-2 z-20 w-[130px] sm:w-[160px] md:w-[185px] h-[150px] sm:h-[180px] md:h-[205px] rounded-2xl overflow-hidden shadow-lg border-4 border-white -rotate-5 hover:rotate-0 transition-transform duration-500 bg-slate-100"
+              className="magnet-el absolute top-4 left-2 sm:left-5 md:left-2 z-20 w-[130px] sm:w-[160px] md:w-[185px] h-[150px] sm:h-[180px] md:h-[205px] rounded-2xl overflow-hidden shadow-lg border-4 border-white -rotate-5 hover:rotate-0 transition-transform duration-500 bg-[#f2ece4]"
             >
-              {(!leftLoaded || !isHeroLoaded) && (
-                <div className="absolute inset-0 bg-[#f2ece4] animate-pulse z-0" />
-              )}
-              <img
+              <OptimizedImage
                 src={heroContent.leftImage || FALLBACK_HERO_SVG}
-                className={`w-full h-full object-cover transition-opacity duration-500 ${
-                  leftLoaded ? 'opacity-100' : 'opacity-0'
-                }`}
+                fallbackSrc={FALLBACK_HERO_SVG}
+                optimizeWidth={320}
+                responsiveWidths={[240, 320]}
+                sizes="(max-width: 640px) 130px, 185px"
+                width={185}
+                height={205}
+                priority={true}
                 alt="Hand-painted artisan studio craft"
-                loading="eager"
-                fetchPriority="high"
-                decoding="async"
-                onLoad={() => setLeftLoaded(true)}
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).src = FALLBACK_HERO_SVG;
-                  setLeftLoaded(true);
-                }}
+                className="w-full h-full object-cover"
               />
               <span className="absolute bottom-2 left-2 bg-[#1E293B]/85 text-white text-[10px] font-semibold px-2.5 py-0.5 rounded-full z-10">
                 {heroContent.leftTag}
@@ -322,25 +250,19 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
             <div
               ref={mainElRef}
               id="magnetHero"
-              className="magnet-el relative z-10 w-[215px] sm:w-[265px] md:w-[315px] h-[300px] sm:h-[360px] md:h-[410px] rounded-3xl overflow-hidden shadow-2xl border-4 border-white bg-slate-100"
+              className="magnet-el relative z-10 w-[215px] sm:w-[265px] md:w-[315px] h-[300px] sm:h-[360px] md:h-[410px] rounded-3xl overflow-hidden shadow-2xl border-4 border-white bg-[#f2ece4]"
             >
-              {(!mainLoaded || !isHeroLoaded) && (
-                <div className="absolute inset-0 bg-[#f2ece4] animate-pulse z-0" />
-              )}
-              <img
+              <OptimizedImage
                 src={heroContent.mainImage || FALLBACK_HERO_SVG}
-                className={`w-full h-full object-cover transition-opacity duration-500 ${
-                  mainLoaded ? 'opacity-100' : 'opacity-0'
-                }`}
+                fallbackSrc={FALLBACK_HERO_SVG}
+                optimizeWidth={640}
+                responsiveWidths={[320, 480, 640]}
+                sizes="(max-width: 640px) 220px, 315px"
+                width={315}
+                height={410}
+                priority={true}
                 alt="Independent Indian artisan crafting original handmade goods"
-                loading="eager"
-                fetchPriority="high"
-                decoding="async"
-                onLoad={() => setMainLoaded(true)}
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).src = FALLBACK_HERO_SVG;
-                  setMainLoaded(true);
-                }}
+                className="w-full h-full object-cover"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-[#1E293B]/55 via-transparent to-transparent pointer-events-none" />
               <span className="absolute bottom-3.5 left-4 text-white text-xs font-semibold tracking-wide flex items-center gap-1.5 z-10">
@@ -353,32 +275,26 @@ export const Hero: React.FC<HeroProps> = ({ onExploreMarketplace, onOpenMakerSig
             <div
               ref={rightElRef}
               id="magnetHeroRight"
-              className="magnet-el absolute bottom-4 right-2 sm:right-5 md:right-2 z-20 w-[135px] sm:w-[165px] md:w-[190px] h-[155px] sm:h-[185px] md:h-[210px] rounded-2xl overflow-hidden shadow-lg border-4 border-white rotate-5 hover:rotate-0 transition-transform duration-500 bg-slate-100"
+              className="magnet-el absolute bottom-4 right-2 sm:right-5 md:right-2 z-20 w-[135px] sm:w-[165px] md:w-[190px] h-[155px] sm:h-[185px] md:h-[210px] rounded-2xl overflow-hidden shadow-lg border-4 border-white rotate-5 hover:rotate-0 transition-transform duration-500 bg-[#f2ece4]"
             >
-              {(!rightLoaded || !isHeroLoaded) && (
-                <div className="absolute inset-0 bg-[#f2ece4] animate-pulse z-0" />
-              )}
-              <img
+              <OptimizedImage
                 src={heroContent.rightImage || FALLBACK_HERO_SVG}
-                className={`w-full h-full object-cover transition-opacity duration-500 ${
-                  rightLoaded ? 'opacity-100' : 'opacity-0'
-                }`}
+                fallbackSrc={FALLBACK_HERO_SVG}
+                optimizeWidth={320}
+                responsiveWidths={[240, 320]}
+                sizes="(max-width: 640px) 135px, 190px"
+                width={190}
+                height={210}
+                priority={true}
                 alt="Handmade wearable craft accessory"
-                loading="eager"
-                fetchPriority="high"
-                decoding="async"
-                onLoad={() => setRightLoaded(true)}
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).src = FALLBACK_HERO_SVG;
-                  setRightLoaded(true);
-                }}
+                className="w-full h-full object-cover"
               />
               <span className="absolute bottom-2 right-2 bg-[#C85A32]/90 text-white text-[10px] font-semibold px-2.5 py-0.5 rounded-full z-10">
                 {heroContent.rightTag}
               </span>
             </div>
           </div>
-        </motion.div>
+        </div>
       </div>
     </section>
   );

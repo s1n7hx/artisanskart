@@ -1,17 +1,26 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, useEffect } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { motion } from 'motion/react';
 import { Hammer } from 'lucide-react';
 import { Navbar } from './Navbar';
 import { Footer } from './Footer';
-import { CartDrawer } from './CartDrawer';
-import { Modals } from './Modals';
 import { Toast } from './Toast';
 import { ScrollToTop } from './ScrollToTop';
-import { AuthModal } from './AuthModal';
-import { ScrollProgressBar, BackToTopButton, CRAFT_EASE } from './MotionPrimitives';
+import { ScrollProgressBar, BackToTopButton } from './MotionPrimitives';
 import { useApp } from '../context/AppContext';
 import { submitMakerApplication } from '../services/supabase';
+
+const MotionScope = React.lazy(() =>
+  import('./MotionScope').then((mod) => ({ default: mod.MotionScope }))
+);
+const CartDrawer = React.lazy(() =>
+  import('./CartDrawer').then((mod) => ({ default: mod.CartDrawer }))
+);
+const Modals = React.lazy(() =>
+  import('./Modals').then((mod) => ({ default: mod.Modals }))
+);
+const AuthModal = React.lazy(() =>
+  import('./AuthModal').then((mod) => ({ default: mod.AuthModal }))
+);
 
 export const Layout: React.FC = () => {
   const {
@@ -34,6 +43,7 @@ export const Layout: React.FC = () => {
     currentUser,
     userRole,
     websiteSettings,
+    isAuthModalOpen,
   } = useApp();
 
   const location = useLocation();
@@ -47,8 +57,8 @@ export const Layout: React.FC = () => {
   // IntersectionObserver to smoothly trigger .fade-in on scroll and route changes
   useEffect(() => {
     const fadeEls = document.querySelectorAll('.fade-in');
-    
-    // Check if browser supports IntersectionObserver
+    if (fadeEls.length === 0) return;
+
     if (!('IntersectionObserver' in window)) {
       fadeEls.forEach((el) => el.classList.add('in-view'));
       return;
@@ -67,19 +77,8 @@ export const Layout: React.FC = () => {
 
     fadeEls.forEach((el) => observer.observe(el));
 
-    // Fallback: force reveal after 100ms in case elements are already in viewport
-    const timer = setTimeout(() => {
-      fadeEls.forEach((el) => {
-        const rect = el.getBoundingClientRect();
-        if (rect.top < window.innerHeight) {
-          el.classList.add('in-view');
-        }
-      });
-    }, 120);
-
     return () => {
       observer.disconnect();
-      clearTimeout(timer);
     };
   }, [location.pathname]);
 
@@ -173,14 +172,9 @@ export const Layout: React.FC = () => {
 
       {/* Main Page Route Outlet */}
       <main className="flex-1">
-        <motion.div
-          key={location.pathname}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.24, ease: CRAFT_EASE }}
-        >
+        <div key={location.pathname} className="page-enter">
           <Outlet />
-        </motion.div>
+        </div>
       </main>
 
       {/* Persistent Footer */}
@@ -189,37 +183,51 @@ export const Layout: React.FC = () => {
       {/* Floating Scroll Back to Top */}
       <BackToTopButton />
 
-      {/* Persistent Cart Drawer */}
-      <CartDrawer
-        isOpen={isCartOpen}
-        onClose={() => setIsCartOpen(false)}
-        cart={cart}
-        products={products}
-        onChangeQty={changeQty}
-        onRemove={removeFromCart}
-        onProceedCheckout={() => {
-          setIsCartOpen(false);
-          navigate('/checkout');
-        }}
-      />
+      {/* Deferred Cart Drawer — mounted only when opened */}
+      {isCartOpen && (
+        <Suspense fallback={null}>
+          <MotionScope>
+            <CartDrawer
+              isOpen={isCartOpen}
+              onClose={() => setIsCartOpen(false)}
+              cart={cart}
+              products={products}
+              onChangeQty={changeQty}
+              onRemove={removeFromCart}
+              onProceedCheckout={() => {
+                setIsCartOpen(false);
+                navigate('/checkout');
+              }}
+            />
+          </MotionScope>
+        </Suspense>
+      )}
 
-      {/* Persistent Modals */}
-      <Modals
-        quickViewProduct={quickViewProduct}
-        onCloseQuickView={() => setQuickViewId(null)}
-        onAddToCart={addToCart}
-        isMakerSignupOpen={isMakerSignupOpen}
-        onCloseMakerSignup={() => setIsMakerSignupOpen(false)}
-        onSubmitMakerSignup={handleSubmitMakerSignup}
-        isCheckoutOpen={isCheckoutOpen}
-        onCloseCheckout={() => setIsCheckoutOpen(false)}
-        onConfirmCheckout={confirmCheckout}
-        cart={cart}
-        products={products}
-      />
+      {/* Deferred Modals — mounted only when opened */}
+      {(quickViewProduct || isMakerSignupOpen || isCheckoutOpen) && (
+        <Suspense fallback={null}>
+          <Modals
+            quickViewProduct={quickViewProduct}
+            onCloseQuickView={() => setQuickViewId(null)}
+            onAddToCart={addToCart}
+            isMakerSignupOpen={isMakerSignupOpen}
+            onCloseMakerSignup={() => setIsMakerSignupOpen(false)}
+            onSubmitMakerSignup={handleSubmitMakerSignup}
+            isCheckoutOpen={isCheckoutOpen}
+            onCloseCheckout={() => setIsCheckoutOpen(false)}
+            onConfirmCheckout={confirmCheckout}
+            cart={cart}
+            products={products}
+          />
+        </Suspense>
+      )}
 
-      {/* Persistent Auth & Role Switcher Modal */}
-      <AuthModal />
+      {/* Deferred Auth & Role Switcher Modal */}
+      {isAuthModalOpen && (
+        <Suspense fallback={null}>
+          <AuthModal />
+        </Suspense>
+      )}
 
       {/* Persistent Toast Notifications */}
       <Toast toasts={toasts} />

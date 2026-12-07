@@ -14,6 +14,9 @@ import {
   getNimbusPostIntegrationStatus,
 } from './src/server/nimbuspost.js';
 import nodemailer from 'nodemailer';
+import compression from 'compression';
+import sharp from 'sharp';
+import os from 'os';
 import {
   ALL_ADMIN_PERMISSIONS,
   DEFAULT_ADMIN_PERMISSIONS,
@@ -63,11 +66,329 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.disable('x-powered-by');
+app.use(compression({ threshold: 512 }));
 const PORT = process.env.PORT || 3000;
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://xhzphnfzuutduztukiln.supabase.co';
 const DEFAULT_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhoenBobmZ6dXV0ZHV6dHVraWxuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg4ODA1NzIsImV4cCI6MjEwNDQ1NjU3Mn0.EdDl2tf6HQmMDpTqReBs0tb_9E1JJMTTDmU8oyG9qXk';
 const PUBLIC_ANON_KEY = (process.env.VITE_SUPABASE_ANON_KEY || DEFAULT_ANON_KEY).trim();
 const RAW_SERVICE_ROLE_KEY = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+
+// -------------------------------------------------------------
+// Bounded In-Memory Public Response Cache + Request Coalescing
+// Immediately invalidated by Admin/Maker mutations.
+// -------------------------------------------------------------
+interface ServerCacheEntry {
+  bodyStr: string;
+  etag: string;
+  expiresAt: number;
+  tag: string;
+}
+
+const serverJsonCache = new Map<string, ServerCacheEntry>();
+const serverInFlightLoads = new Map<string, Promise<ServerCacheEntry>>();
+
+function invalidateServerCaches(scope: 'all' | 'products' | 'makers' | 'cms' | 'collections' | 'categories' | 'reviews' | 'settings' = 'all') {
+  if (scope === 'all') {
+    serverJsonCache.clear();
+    cachedCommissionPercent = null;
+    return;
+  }
+  const dropTags = new Set<string>([scope, 'bundle', 'makers', 'stats']);
+  if (scope === 'products') {
+    dropTags.add('products');
+  }
+  if (scope === 'collections' || scope === 'categories' || scope === 'cms' || scope === 'settings') {
+    dropTags.add(scope);
+    dropTags.add('cms');
+  }
+  for (const [k, entry] of serverJsonCache.entries()) {
+    if (dropTags.has(entry.tag)) {
+      serverJsonCache.delete(k);
+    }
+  }
+  if (scope === 'settings') {
+    cachedCommissionPercent = null;
+  }
+}
+
+async function sendCachedJson<T>(
+  req: Request,
+  res: Response,
+  cacheKey: string,
+  tag: string,
+  ttlMs: number,
+  loader: () => Promise<T>,
+  cacheControlHeader = 'public, max-age=15, stale-while-revalidate=60'
+) {
+  const now = Date.now();
+  let entry = serverJsonCache.get(cacheKey);
+  if (!entry || entry.expiresAt <= now) {
+    let inFlight = serverInFlightLoads.get(cacheKey);
+    if (!inFlight) {
+      inFlight = (async () => {
+        const payload = await loader();
+        const bodyStr = JSON.stringify(payload);
+        const hash = crypto.createHash('sha1').update(bodyStr).digest('base64url').slice(0, 16);
+        const nextEntry: ServerCacheEntry = {
+          bodyStr,
+          etag: `W/"${hash}"`,
+          expiresAt: Date.now() + ttlMs,
+          tag,
+        };
+        if (serverJsonCache.size >= 100) {
+          const oldestKey = serverJsonCache.keys().next().value;
+          if (oldestKey) serverJsonCache.delete(oldestKey);
+        }
+        serverJsonCache.set(cacheKey, nextEntry);
+        return nextEntry;
+      })().finally(() => {
+        serverInFlightLoads.delete(cacheKey);
+      });
+      serverInFlightLoads.set(cacheKey, inFlight);
+    }
+    entry = await inFlight;
+  }
+
+  res.setHeader('Cache-Control', cacheControlHeader);
+  res.setHeader('ETag', entry.etag);
+  const ifNoneMatch = String(req.headers['if-none-match'] || '').trim();
+  if (ifNoneMatch && ifNoneMatch === entry.etag) {
+    return res.status(304).end();
+  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  return res.status(200).send(entry.bodyStr);
+}
+
+// -------------------------------------------------------------
+// Real-Time Sharp Image Optimizer Endpoint (/api/img)
+// Strictly validates sources (SSRF-safe allowlist) + AVIF/WebP negotiation + disk/memory cache
+// -------------------------------------------------------------
+const ALLOWED_WIDTHS = [96, 160, 240, 320, 480, 640, 800, 960, 1280];
+const IMG_DISK_CACHE_DIR = path.resolve(os.tmpdir(), 'artisanskart-img-cache');
+try {
+  fs.mkdirSync(IMG_DISK_CACHE_DIR, { recursive: true });
+} catch {}
+
+interface ImgMemEntry {
+  buffer: Buffer;
+  contentType: string;
+  etag: string;
+}
+const imgMemCache = new Map<string, ImgMemEntry>();
+let imgMemCacheBytes = 0;
+const IMG_MEM_MAX_ENTRIES = 160;
+const IMG_MEM_MAX_BYTES = 45 * 1024 * 1024;
+const imgInFlight = new Map<string, Promise<ImgMemEntry>>();
+const imgSourceInFlight = new Map<string, Promise<Buffer>>();
+
+function setImgMemCacheEntry(key: string, entry: ImgMemEntry) {
+  const existing = imgMemCache.get(key);
+  if (existing) {
+    imgMemCacheBytes -= existing.buffer.length;
+    imgMemCache.delete(key);
+  }
+  while (
+    imgMemCache.size > 0 &&
+    (imgMemCache.size >= IMG_MEM_MAX_ENTRIES || imgMemCacheBytes + entry.buffer.length > IMG_MEM_MAX_BYTES)
+  ) {
+    const oldest = imgMemCache.keys().next().value;
+    if (!oldest) break;
+    const oldEntry = imgMemCache.get(oldest);
+    if (oldEntry) imgMemCacheBytes -= oldEntry.buffer.length;
+    imgMemCache.delete(oldest);
+  }
+  imgMemCache.set(key, entry);
+  imgMemCacheBytes += entry.buffer.length;
+}
+
+function snapTargetWidth(raw: unknown): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return 640;
+  for (const w of ALLOWED_WIDTHS) {
+    if (w >= num) return w;
+  }
+  return ALLOWED_WIDTHS[ALLOWED_WIDTHS.length - 1];
+}
+
+function isAllowedImageUrl(rawUrl: string): { kind: 'local'; absPath: string } | { kind: 'remote'; url: string } | null {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+
+  if (trimmed.startsWith('/assets/')) {
+    const publicDir = path.resolve(__dirname, 'public');
+    const cleanRel = decodeURIComponent(trimmed.split('?')[0]).replace(/^\/+/, '');
+    const candidate = path.resolve(publicDir, cleanRel);
+    if (!candidate.startsWith(publicDir + path.sep)) return null;
+    if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) return null;
+    return { kind: 'local', absPath: candidate };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:') return null;
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'localhost' || host === '127.0.0.1' || host.startsWith('169.254.') || host.startsWith('10.') || host.startsWith('192.168.')) {
+    return null;
+  }
+  if (host.endsWith('.supabase.co')) {
+    if (!parsed.pathname.startsWith('/storage/v1/object/public/')) return null;
+    return { kind: 'remote', url: parsed.toString() };
+  }
+  if (host === 'images.pexels.com' || host === 'images.unsplash.com') {
+    return { kind: 'remote', url: parsed.toString() };
+  }
+  return null;
+}
+
+async function fetchOriginalImageBufferCoalesced(
+  resolved: { kind: 'local'; absPath: string } | { kind: 'remote'; url: string }
+): Promise<Buffer> {
+  if (resolved.kind === 'local') {
+    return fs.promises.readFile(resolved.absPath);
+  }
+  const cacheKey = resolved.url;
+  const existing = imgSourceInFlight.get(cacheKey);
+  if (existing) return existing;
+
+  const task = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 18000);
+    try {
+      const upstream = await fetch(resolved.url, {
+        redirect: 'error',
+        signal: controller.signal,
+      });
+      if (!upstream.ok) {
+        throw new Error(`Upstream status ${upstream.status}`);
+      }
+      const arrBuf = await upstream.arrayBuffer();
+      if (arrBuf.byteLength === 0 || arrBuf.byteLength > 20 * 1024 * 1024) {
+        throw new Error('Upstream image size out of bounds');
+      }
+      return Buffer.from(arrBuf);
+    } finally {
+      clearTimeout(timer);
+    }
+  })().finally(() => {
+    imgSourceInFlight.delete(cacheKey);
+  });
+  imgSourceInFlight.set(cacheKey, task);
+  return task;
+}
+
+async function getOrCreateOptimizedImage(
+  resolved: { kind: 'local'; absPath: string } | { kind: 'remote'; url: string },
+  sourceRaw: string,
+  width: number,
+  quality: number,
+  fmt: 'avif' | 'webp'
+): Promise<ImgMemEntry> {
+  const cacheId = crypto.createHash('sha1').update(`${sourceRaw}|w=${width}|q=${quality}|${fmt}`).digest('hex');
+  const etag = `W/"${cacheId.slice(0, 16)}"`;
+  const contentType = fmt === 'avif' ? 'image/avif' : 'image/webp';
+
+  const memHit = imgMemCache.get(cacheId);
+  if (memHit) {
+    setImgMemCacheEntry(cacheId, memHit);
+    return memHit;
+  }
+
+  const diskPath = path.join(IMG_DISK_CACHE_DIR, `${cacheId}.${fmt}`);
+  if (fs.existsSync(diskPath)) {
+    const diskBuf = await fs.promises.readFile(diskPath);
+    const hit: ImgMemEntry = { buffer: diskBuf, contentType, etag };
+    setImgMemCacheEntry(cacheId, hit);
+    return hit;
+  }
+
+  let job = imgInFlight.get(cacheId);
+  if (!job) {
+    job = (async () => {
+      const inputBuf = await fetchOriginalImageBufferCoalesced(resolved);
+      const pipeline = sharp(inputBuf)
+        .rotate()
+        .resize({ width, withoutEnlargement: true });
+
+      const optimizedBuf =
+        fmt === 'avif'
+          ? await pipeline.avif({ quality: Math.max(46, Math.min(72, quality - 16)), effort: 2 }).toBuffer()
+          : await pipeline.webp({ quality, effort: 3 }).toBuffer();
+
+      fs.promises.writeFile(diskPath, optimizedBuf).catch(() => {});
+      const entry: ImgMemEntry = { buffer: optimizedBuf, contentType, etag };
+      setImgMemCacheEntry(cacheId, entry);
+      return entry;
+    })().finally(() => {
+      imgInFlight.delete(cacheId);
+    });
+    imgInFlight.set(cacheId, job);
+  }
+
+  return job;
+}
+
+function prewarmImageUrls(urls: string[]) {
+  const uniqueUrls = Array.from(new Set(urls.map((u) => String(u || '').trim()).filter(Boolean))).slice(0, 24);
+  if (uniqueUrls.length === 0) return;
+
+  const jobs: Array<() => Promise<void>> = [];
+  for (const url of uniqueUrls) {
+    const resolved = isAllowedImageUrl(url);
+    if (!resolved) continue;
+    for (const w of [160, 480, 640, 960]) {
+      jobs.push(async () => {
+        try {
+          await getOrCreateOptimizedImage(resolved, url, w, 78, 'webp');
+        } catch {}
+      });
+    }
+  }
+
+  let cursor = 0;
+  const runWorker = async () => {
+    while (cursor < jobs.length) {
+      const idx = cursor++;
+      await jobs[idx]();
+    }
+  };
+  Promise.all([runWorker(), runWorker()]).catch(() => {});
+}
+
+app.get('/api/img', async (req: Request, res: Response) => {
+  try {
+    const sourceRaw = String(req.query.url || '').trim();
+    const resolved = isAllowedImageUrl(sourceRaw);
+    if (!resolved) {
+      return res.status(403).json({ success: false, error: 'Image source is not permitted.' });
+    }
+
+    const width = snapTargetWidth(req.query.w);
+    const quality = Math.min(90, Math.max(55, Math.round(Number(req.query.q) || 82)));
+    const fmt: 'avif' | 'webp' = String(req.query.fmt || '').toLowerCase() === 'avif' ? 'avif' : 'webp';
+    const cacheId = crypto.createHash('sha1').update(`${sourceRaw}|w=${width}|q=${quality}|${fmt}`).digest('hex');
+    const etag = `W/"${cacheId.slice(0, 16)}"`;
+
+    res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=2592000, immutable');
+    res.setHeader('Vary', 'Accept');
+
+    const ifNoneMatch = String(req.headers['if-none-match'] || '').trim();
+    if (ifNoneMatch && ifNoneMatch === etag) {
+      return res.status(304).end();
+    }
+
+    const result = await getOrCreateOptimizedImage(resolved, sourceRaw, width, quality, fmt);
+    res.setHeader('Content-Type', result.contentType);
+    res.setHeader('ETag', result.etag);
+    return res.status(200).send(result.buffer);
+  } catch (err: any) {
+    return res.status(502).json({ success: false, error: err?.message || 'Image optimization failed.' });
+  }
+});
 
 export const hasServiceRoleKey = Boolean(
   RAW_SERVICE_ROLE_KEY &&
@@ -5549,6 +5870,8 @@ app.post('/api/maker-applications/update-status', async (req: Request, res: Resp
       requestedInfo: cleanRequestedInfo,
     });
 
+    invalidateServerCaches('makers');
+
     return res.json({
       success: true,
       application: mapMakerApplicationRow(updatedDbApp),
@@ -5699,6 +6022,8 @@ app.post(
         newValue: { email: cleanEmail, role: cleanRole, status: cleanStatus, school: cleanStudio },
         summary: `Saved user ${cleanEmail} as ${cleanRole} (${cleanStatus}) in Supabase profiles & auth`,
       });
+
+      invalidateServerCaches('makers');
 
       return res.json({
         success: true,
@@ -5970,6 +6295,7 @@ app.post('/api/admin/update-role', async (req: Request, res: Response) => {
     });
 
     console.log(`🛡️ [Role Persisted in Supabase] ${resolvedEmail || resolvedId}: ${persistedRole} (${nextStatus})`);
+    invalidateServerCaches('makers');
 
     return res.json({
       success: true,
@@ -6423,9 +6749,8 @@ function mapDbRowToProduct(item: any): any {
   };
 }
 
-// GET /api/products (Cache-Control: no-store so admin updates reflect immediately sitewide)
+// GET /api/products (Short-TTL cache + ETag for public visitors; live no-store for Admin includeHidden)
 app.get('/api/products', async (req: Request, res: Response) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
     let includeHidden = false;
     if (req.query.includeHidden === '1' || req.query.includeHidden === 'true') {
@@ -6433,20 +6758,36 @@ app.get('/api/products', async (req: Request, res: Response) => {
       includeHidden = adminCheck.authorized;
     }
 
-    const { data, error } = await supabaseReadClient
-      .from('products')
-      .select('*')
-      .order('created_at', { ascending: false });
+    if (includeHidden) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const { data, error } = await supabaseReadClient
+        .from('products')
+        .select('*')
+        .order('created_at', { ascending: false });
 
-    if (error) {
-      console.error('❌ [Supabase GET /api/products Error]:', error.message, error.details, error.hint);
-      return res.status(400).json({ success: false, error: error.message, details: error.details, hint: error.hint });
+      if (error) {
+        console.error('❌ [Supabase GET /api/products Error]:', error.message, error.details, error.hint);
+        return res.status(400).json({ success: false, error: error.message, details: error.details, hint: error.hint });
+      }
+      const mapped = (Array.isArray(data) ? data : []).map(mapDbRowToProduct);
+      return res.json({ success: true, count: mapped.length, products: mapped });
     }
 
-    const rows = Array.isArray(data) ? data : [];
-    const filteredRows = includeHidden ? rows : rows.filter((r: any) => r.is_published !== false && r.visibility !== 'hidden');
-    const mapped = filteredRows.map(mapDbRowToProduct);
-    return res.json({ success: true, count: mapped.length, products: mapped });
+    return await sendCachedJson(req, res, 'public_products', 'products', 20000, async () => {
+      const { data, error } = await supabaseReadClient
+        .from('products')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      const rows = Array.isArray(data) ? data : [];
+      const filteredRows = rows.filter((r: any) => r.is_published !== false && r.visibility !== 'hidden');
+      const mapped = filteredRows.map(mapDbRowToProduct);
+      return { success: true, count: mapped.length, products: mapped };
+    });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -6454,7 +6795,6 @@ app.get('/api/products', async (req: Request, res: Response) => {
 
 // GET /api/products/:ref
 app.get('/api/products/:ref', async (req: Request, res: Response) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
     const cleanRef = String(req.params.ref || '').trim();
     if (!cleanRef) {
@@ -6467,31 +6807,55 @@ app.get('/api/products/:ref', async (req: Request, res: Response) => {
       isAdminCaller = true;
     }
 
-    const { data: allProds, error } = await supabaseReadClient
-      .from('products')
-      .select('*')
-      .order('created_at', { ascending: false });
+    const numId = Number(cleanRef);
+    const cleanLower = cleanRef.toLowerCase();
 
-    if (!error && Array.isArray(allProds)) {
-      const numId = Number(cleanRef);
-      const cleanLower = cleanRef.toLowerCase();
-      const matched = allProds.find((p: any) => {
-        if (isValidUuid(cleanRef) && String(p.id).toLowerCase() === cleanLower) return true;
-        if (String(p.slug || '').toLowerCase() === cleanLower) return true;
-        if (Number.isFinite(numId) && numId > 0 && computeStableProductHash(String(p.id)) === numId) return true;
-        if (String(p.title || '').toLowerCase().includes(cleanLower)) return true;
-        return false;
-      });
-
-      if (matched) {
-        if (!isAdminCaller && (matched.is_published === false || matched.visibility === 'hidden')) {
-          return res.status(404).json({ success: false, error: 'Product is not published.' });
-        }
-        return res.json({ success: true, product: mapDbRowToProduct(matched) });
+    if (!isAdminCaller) {
+      const cachedEntry = serverJsonCache.get('public_products');
+      if (cachedEntry && cachedEntry.expiresAt > Date.now()) {
+        try {
+          const cachedProducts: any[] = JSON.parse(cachedEntry.bodyStr)?.products || [];
+          const hit = cachedProducts.find((p: any) => {
+            if (isValidUuid(cleanRef) && String(p.uuid || '').toLowerCase() === cleanLower) return true;
+            if (String(p.slug || '').toLowerCase() === cleanLower) return true;
+            if (Number.isFinite(numId) && numId > 0 && Number(p.id) === numId) return true;
+            if (String(p.title || '').toLowerCase().includes(cleanLower)) return true;
+            return false;
+          });
+          if (hit) {
+            res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+            return res.json({ success: true, product: hit });
+          }
+        } catch {}
       }
     }
 
-    const numId = Number(cleanRef);
+    const loadAllProductsRaw = async () => {
+      const { data, error } = await supabaseReadClient
+        .from('products')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error) return [];
+      return Array.isArray(data) ? data : [];
+    };
+
+    const allProds = await loadAllProductsRaw();
+    const matched = allProds.find((p: any) => {
+      if (isValidUuid(cleanRef) && String(p.id).toLowerCase() === cleanLower) return true;
+      if (String(p.slug || '').toLowerCase() === cleanLower) return true;
+      if (Number.isFinite(numId) && numId > 0 && computeStableProductHash(String(p.id)) === numId) return true;
+      if (String(p.title || '').toLowerCase().includes(cleanLower)) return true;
+      return false;
+    });
+
+    if (matched) {
+      if (!isAdminCaller && (matched.is_published === false || matched.visibility === 'hidden')) {
+        return res.status(404).json({ success: false, error: 'Product is not published.' });
+      }
+      res.setHeader('Cache-Control', isAdminCaller ? 'no-store' : 'public, max-age=15, stale-while-revalidate=60');
+      return res.json({ success: true, product: mapDbRowToProduct(matched) });
+    }
+
     if (!isNaN(numId) && SERVER_PRODUCT_CATALOG[numId]) {
       const cat = SERVER_PRODUCT_CATALOG[numId];
       return res.json({
@@ -6746,6 +7110,9 @@ app.post(['/api/products/save', '/api/products/create', '/api/admin/save-product
       metadata: { makerId: savedProduct.makerId, price: savedProduct.price, visibility: savedProduct.visibility },
     });
 
+    invalidateServerCaches('products');
+    prewarmImageUrls(galleryUrls);
+
     return res.status(201).json({
       success: true,
       product: savedProduct,
@@ -6832,6 +7199,8 @@ app.post('/api/admin/products/bulk', async (req: Request, res: Response) => {
       metadata: { count: targetIds.length },
     });
 
+    invalidateServerCaches('products');
+
     return res.json({ success: true, count: targetIds.length });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -6883,6 +7252,8 @@ app.delete('/api/products/:id', async (req: Request, res: Response) => {
       entityId: deletedUuid,
       summary: `Deleted product ${deletedUuid}`,
     });
+
+    invalidateServerCaches('products');
 
     return res.json({ success: true, message: 'Product deleted from marketplace.' });
   } catch (err: any) {
@@ -7059,52 +7430,63 @@ app.post('/api/maker/update-status', async (req: Request, res: Response) => {
 // Master Admin CMS, Site Bundle, Homepage, Navigation, Categories & Collections APIs
 // -------------------------------------------------------------
 
-// GET /api/site-bundle — single non-cached public storefront configuration bundle (never exposes secrets)
-app.get('/api/site-bundle', async (_req: Request, res: Response) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+// GET /api/site-bundle — cached 20s with ETag + immediate mutation invalidation (never exposes secrets)
+app.get('/api/site-bundle', async (req: Request, res: Response) => {
   try {
-    const [settings, homepage, navigation, categories, collections, cmsPages, makerEarningPercent] = await Promise.all([
-      loadWebsiteSettings(supabaseReadClient),
-      loadHomepageConfig(supabaseReadClient),
-      loadNavigationLinks(supabaseReadClient),
-      loadCategoriesList(supabaseReadClient),
-      loadCollectionsList(supabaseReadClient),
-      loadAllCmsPages(supabaseReadClient),
-      getAuthoritativeMakerCommissionPercent(),
-    ]);
+    return await sendCachedJson(req, res, 'public_site_bundle', 'bundle', 20000, async () => {
+      const [settings, homepage, navigation, categories, collections, cmsPages, makerEarningPercent, directory] = await Promise.all([
+        loadWebsiteSettings(supabaseReadClient),
+        loadHomepageConfig(supabaseReadClient),
+        loadNavigationLinks(supabaseReadClient),
+        loadCategoriesList(supabaseReadClient),
+        loadCollectionsList(supabaseReadClient),
+        loadAllCmsPages(supabaseReadClient),
+        getAuthoritativeMakerCommissionPercent(),
+        buildPublicMakersDirectory(),
+      ]);
 
-    const publicSettings = {
-      ...settings,
-      forwardingTargetEmail: '', // Keep forwarding target internal to Admin
-    };
+      const publicSettings = {
+        ...settings,
+        forwardingTargetEmail: '', // Keep forwarding target internal to Admin
+      };
 
-    return res.json({
-      success: true,
-      websiteSettings: publicSettings,
-      homepageConfig: homepage,
-      navigationLinks: navigation.filter((n) => n.isEnabled !== false),
-      categories: categories.filter((c) => c.isActive !== false),
-      collections: collections.filter((c) => c.published !== false),
-      cmsPages,
-      makerEarningPercent,
+      return {
+        success: true,
+        websiteSettings: publicSettings,
+        homepageConfig: homepage,
+        navigationLinks: navigation.filter((n) => n.isEnabled !== false),
+        categories: categories.filter((c) => c.isActive !== false),
+        collections: collections.filter((c) => c.published !== false),
+        cmsPages,
+        makerEarningPercent,
+        stats: {
+          publishedProductsCount: directory.publishedProductsCount,
+          registeredMakersCount: directory.totalMakersProfilesCount,
+          approvedMakersCount: directory.approvedMakersCount,
+          activeMakersCount: directory.activeMakersCount,
+          verifiedReviewsCount: directory.verifiedReviewsCount,
+          makerEarningPercent,
+        },
+      };
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
 });
 
-// CMS Hero (kept backward-compatible + uses supabaseReadClient on GET with no-store)
-app.get(['/api/cms/hero', '/api/hero'], async (_req: Request, res: Response) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+// CMS Hero (short-TTL cache + ETag + instant admin mutation invalidation)
+app.get(['/api/cms/hero', '/api/hero'], async (req: Request, res: Response) => {
   try {
-    const homepage = await loadHomepageConfig(supabaseReadClient);
-    return res.json({
-      success: true,
-      heroContent: {
-        ...homepage.hero,
-        version: homepage.updatedAt || new Date().toISOString(),
-      },
-      version: homepage.updatedAt,
+    return await sendCachedJson(req, res, 'public_cms_hero', 'cms', 20000, async () => {
+      const homepage = await loadHomepageConfig(supabaseReadClient);
+      return {
+        success: true,
+        heroContent: {
+          ...homepage.hero,
+          version: homepage.updatedAt || new Date().toISOString(),
+        },
+        version: homepage.updatedAt,
+      };
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message, heroContent: DEFAULT_HERO_DATA });
@@ -7138,6 +7520,8 @@ app.post(['/api/cms/hero', '/api/hero'], async (req: Request, res: Response) => 
       summary: 'Updated Homepage Hero showcase content & imagery',
     });
 
+    invalidateServerCaches('cms');
+
     return res.json({ success: true, heroContent: savedHomepage.hero, version: savedHomepage.updatedAt });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -7145,11 +7529,12 @@ app.post(['/api/cms/hero', '/api/hero'], async (req: Request, res: Response) => 
 });
 
 // GET/POST /api/homepage-config
-app.get('/api/homepage-config', async (_req: Request, res: Response) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+app.get('/api/homepage-config', async (req: Request, res: Response) => {
   try {
-    const config = await loadHomepageConfig(supabaseReadClient);
-    return res.json({ success: true, config });
+    return await sendCachedJson(req, res, 'public_homepage_config', 'cms', 20000, async () => {
+      const config = await loadHomepageConfig(supabaseReadClient);
+      return { success: true, config };
+    });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -7170,6 +7555,7 @@ app.post('/api/homepage-config', async (req: Request, res: Response) => {
       entityType: 'homepage',
       summary: 'Updated Homepage layout, featured items, promo banners & hero config',
     });
+    invalidateServerCaches('cms');
     return res.json({ success: true, config: saved });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -7177,11 +7563,12 @@ app.post('/api/homepage-config', async (req: Request, res: Response) => {
 });
 
 // GET/POST /api/navigation
-app.get('/api/navigation', async (_req: Request, res: Response) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+app.get('/api/navigation', async (req: Request, res: Response) => {
   try {
-    const links = await loadNavigationLinks(supabaseReadClient);
-    return res.json({ success: true, links });
+    return await sendCachedJson(req, res, 'public_navigation', 'cms', 20000, async () => {
+      const links = await loadNavigationLinks(supabaseReadClient);
+      return { success: true, links };
+    });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -7202,6 +7589,7 @@ app.post('/api/navigation', async (req: Request, res: Response) => {
       entityType: 'navigation',
       summary: `Updated header/footer navigation links (${links.length} items)`,
     });
+    invalidateServerCaches('cms');
     return res.json({ success: true, links });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -7209,22 +7597,24 @@ app.post('/api/navigation', async (req: Request, res: Response) => {
 });
 
 // GET/POST /api/cms/pages & /api/cms/pages/:slug
-app.get('/api/cms/pages', async (_req: Request, res: Response) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+app.get('/api/cms/pages', async (req: Request, res: Response) => {
   try {
-    const pages = await loadAllCmsPages(supabaseReadClient);
-    return res.json({ success: true, pages });
+    return await sendCachedJson(req, res, 'public_cms_pages', 'cms', 20000, async () => {
+      const pages = await loadAllCmsPages(supabaseReadClient);
+      return { success: true, pages };
+    });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
 });
 
 app.get('/api/cms/pages/:slug', async (req: Request, res: Response) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
+    const slug = String(req.params.slug || '').trim().toLowerCase();
     const pages = await loadAllCmsPages(supabaseReadClient);
-    const page = pages[String(req.params.slug || '').trim().toLowerCase()];
+    const page = pages[slug];
     if (!page) return res.status(404).json({ success: false, error: 'CMS page not found.' });
+    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
     return res.json({ success: true, page });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -7263,6 +7653,8 @@ app.post('/api/cms/pages/:slug', async (req: Request, res: Response) => {
       summary: `Saved CMS page "/${slug}" (${saved.isPublished ? 'Published' : 'Unpublished'})`,
     });
 
+    invalidateServerCaches('cms');
+
     return res.json({ success: true, page: saved });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -7270,11 +7662,12 @@ app.post('/api/cms/pages/:slug', async (req: Request, res: Response) => {
 });
 
 // GET/POST /api/categories
-app.get('/api/categories', async (_req: Request, res: Response) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+app.get('/api/categories', async (req: Request, res: Response) => {
   try {
-    const categories = await loadCategoriesList(supabaseReadClient);
-    return res.json({ success: true, categories });
+    return await sendCachedJson(req, res, 'public_categories', 'categories', 20000, async () => {
+      const categories = await loadCategoriesList(supabaseReadClient);
+      return { success: true, categories };
+    });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -7324,6 +7717,7 @@ app.post('/api/categories', async (req: Request, res: Response) => {
       entityId: id || category?.id,
       summary: `Category action "${action}" (${saved.length} categories total)`,
     });
+    invalidateServerCaches('categories');
     return res.json({ success: true, categories: saved });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -7332,7 +7726,6 @@ app.post('/api/categories', async (req: Request, res: Response) => {
 
 // GET/POST /api/collections (Complete Collection Management + Dual-Persistence)
 app.get('/api/collections', async (req: Request, res: Response) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
     let includeHidden = false;
     if (req.query.includeHidden === '1' || req.query.includeHidden === 'true') {
@@ -7340,9 +7733,17 @@ app.get('/api/collections', async (req: Request, res: Response) => {
       includeHidden = adminCheck.authorized;
     }
 
-    const collections = await loadCollectionsList(supabaseReadClient);
-    const filtered = includeHidden ? collections : collections.filter((c) => c.published !== false);
-    return res.json({ success: true, collections: filtered });
+    if (includeHidden) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const collections = await loadCollectionsList(supabaseReadClient);
+      return res.json({ success: true, collections });
+    }
+
+    return await sendCachedJson(req, res, 'public_collections', 'collections', 20000, async () => {
+      const collections = await loadCollectionsList(supabaseReadClient);
+      const filtered = collections.filter((c) => c.published !== false);
+      return { success: true, collections: filtered };
+    });
   } catch (err: any) {
     console.error('❌ [GET /api/collections Error]:', err.message);
     return res.status(500).json({ success: false, error: err.message });
@@ -7453,6 +7854,8 @@ app.post('/api/collections', async (req: Request, res: Response) => {
       summary: `Collection ${action} (${savedCols.length} collections total)`,
     });
 
+    invalidateServerCaches('collections');
+
     return res.json({ success: true, collections: savedCols });
   } catch (err: any) {
     console.error('❌ [POST /api/collections Error]:', err.message);
@@ -7510,6 +7913,8 @@ app.post('/api/admin/settings', async (req: Request, res: Response) => {
       entityType: 'website_settings',
       summary: 'Updated global website settings / shipping / SEO / configuration',
     });
+
+    invalidateServerCaches('settings');
 
     return res.json({ success: true, settings: saved });
   } catch (err: any) {
@@ -7828,6 +8233,8 @@ app.post('/api/admin/makers/create', async (req: Request, res: Response) => {
       summary: `Created maker "${cleanName}" (${cleanEmail}) in Supabase`,
     });
 
+    invalidateServerCaches('makers');
+
     return res.status(201).json({
       success: true,
       maker: {
@@ -7869,6 +8276,8 @@ app.post('/api/admin/makers/delete', async (req: Request, res: Response) => {
       entityId: result.userId || result.email,
       summary: `Deleted maker "${result.deletedName || result.email || result.userId}" from Supabase and unlinked products`,
     });
+
+    invalidateServerCaches('makers');
 
     return res.json({
       success: true,
@@ -8025,6 +8434,8 @@ app.post('/api/admin/makers/update', async (req: Request, res: Response) => {
       summary: `${nextIsActive !== prevActive ? (nextIsActive ? 'Activated' : 'Suspended') : 'Updated'} maker "${name || existingMaker.full_name || makerId}"`,
     });
 
+    invalidateServerCaches('makers');
+
     return res.json({ success: true, isActive: nextIsActive });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -8113,6 +8524,8 @@ app.post('/api/admin/makers/assign-products', async (req: Request, res: Response
       entityId: resolvedMakerId,
       summary: `Assigned ${validProds.length} product(s) to maker "${makerName || resolvedMakerId}"`,
     });
+
+    invalidateServerCaches('all');
 
     return res.json({ success: true, count: validProds.length, makerId: resolvedMakerId });
   } catch (err: any) {
@@ -8342,8 +8755,8 @@ app.post('/api/media/upload', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: `Unsupported image format: ${resolvedMime}` });
     }
 
-    const buffer = Buffer.from(base64Body, 'base64');
-    if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
+    const rawBuffer = Buffer.from(base64Body, 'base64');
+    if (rawBuffer.length === 0 || rawBuffer.length > 10 * 1024 * 1024) {
       return res.status(400).json({ success: false, error: 'File must be between 1 byte and 10MB.' });
     }
 
@@ -8357,7 +8770,24 @@ app.post('/api/media/upload', async (req: Request, res: Response) => {
       'image/x-icon': 'ico',
       'image/vnd.microsoft.icon': 'ico',
     };
-    const ext = extMap[resolvedMime] || 'jpg';
+    let finalBuffer = rawBuffer;
+    let finalMime = resolvedMime;
+    let ext = extMap[resolvedMime] || 'jpg';
+
+    if (['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(resolvedMime)) {
+      try {
+        finalBuffer = await sharp(rawBuffer)
+          .rotate()
+          .resize({ width: 1400, height: 1400, fit: 'inside', withoutEnlargement: true })
+          .webp({ quality: 84, effort: 4 })
+          .toBuffer();
+        finalMime = 'image/webp';
+        ext = 'webp';
+      } catch {
+        finalBuffer = rawBuffer;
+      }
+    }
+
     const cleanFolder = toUrlSlug(String(folder || 'general')) || 'general';
     const cleanBaseName = String(fileName || 'asset').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'asset';
     const storagePath = `${cleanFolder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${cleanBaseName}.${ext}`;
@@ -8369,8 +8799,9 @@ app.post('/api/media/upload', async (req: Request, res: Response) => {
 
     const { error: uploadErr } = await supabaseAdmin.storage
       .from('cms-assets')
-      .upload(storagePath, buffer, {
-        contentType: resolvedMime,
+      .upload(storagePath, finalBuffer, {
+        contentType: finalMime,
+        cacheControl: '31536000',
         upsert: false,
       });
 
@@ -8385,9 +8816,9 @@ app.post('/api/media/upload', async (req: Request, res: Response) => {
       bucket: 'cms-assets',
       storagePath,
       publicUrl,
-      fileName: fileName || `${cleanBaseName}.${ext}`,
-      mimeType: resolvedMime,
-      sizeBytes: buffer.length,
+      fileName: `${cleanBaseName}.${ext}`,
+      mimeType: finalMime,
+      sizeBytes: finalBuffer.length,
       folder: cleanFolder,
       altText: String(altText || '').trim(),
       uploadedBy: authContext.user?.email || authContext.user?.id || '',
@@ -8974,34 +9405,36 @@ async function savePersistedReviews(reviews: PersistedReview[]): Promise<void> {
 }
 
 app.get('/api/reviews', async (req: Request, res: Response) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
-    const productIdParam = Number(req.query.productId);
+    const productIdParam = Number(req.query.productId) || 0;
     const productUuidParam = String(req.query.productUuid || '').trim();
     const makerSlugParam = String(req.query.makerSlug || '').trim().toLowerCase();
+    const cacheKey = `public_reviews:${productIdParam}:${productUuidParam}:${makerSlugParam}`;
 
-    const allReviews = await loadPersistedReviews();
-    const filtered = allReviews.filter((r) => {
-      if (r.status === 'hidden') return false;
-      if (productIdParam && Number(r.productId) !== productIdParam && (!productUuidParam || r.productUuid !== productUuidParam)) {
-        return false;
-      }
-      if (!productIdParam && productUuidParam && r.productUuid !== productUuidParam) {
-        return false;
-      }
-      if (makerSlugParam && String(r.makerSlug || '').toLowerCase() !== makerSlugParam) {
-        return false;
-      }
-      return true;
+    return await sendCachedJson(req, res, cacheKey, 'reviews', 20000, async () => {
+      const allReviews = await loadPersistedReviews();
+      const filtered = allReviews.filter((r) => {
+        if (r.status === 'hidden') return false;
+        if (productIdParam && Number(r.productId) !== productIdParam && (!productUuidParam || r.productUuid !== productUuidParam)) {
+          return false;
+        }
+        if (!productIdParam && productUuidParam && r.productUuid !== productUuidParam) {
+          return false;
+        }
+        if (makerSlugParam && String(r.makerSlug || '').toLowerCase() !== makerSlugParam) {
+          return false;
+        }
+        return true;
+      });
+
+      const reviewCount = filtered.length;
+      const averageRating =
+        reviewCount > 0
+          ? Math.round((filtered.reduce((s, r) => s + Number(r.rating || 0), 0) / reviewCount) * 10) / 10
+          : 0;
+
+      return { success: true, count: reviewCount, averageRating, reviews: filtered };
     });
-
-    const reviewCount = filtered.length;
-    const averageRating =
-      reviewCount > 0
-        ? Math.round((filtered.reduce((s, r) => s + Number(r.rating || 0), 0) / reviewCount) * 10) / 10
-        : 0;
-
-    return res.json({ success: true, count: reviewCount, averageRating, reviews: filtered });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -9077,6 +9510,7 @@ app.post('/api/reviews', async (req: Request, res: Response) => {
 
     const existing = await loadPersistedReviews();
     await savePersistedReviews([reviewRecord, ...existing]);
+    invalidateServerCaches('reviews');
 
     return res.status(201).json({ success: true, review: reviewRecord });
   } catch (err: any) {
@@ -9124,6 +9558,7 @@ app.post('/api/admin/reviews/moderate', async (req: Request, res: Response) => {
       entityId: id,
       summary: `Review moderation (${action}) on review ${id}`,
     });
+    invalidateServerCaches('reviews');
     return res.json({ success: true, reviews: existing });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -9301,6 +9736,8 @@ app.post('/api/maker/privacy', async (req: Request, res: Response) => {
       await supabaseAdmin.from('profiles').update({ hide_photo: hidePhoto }).eq('id', targetId);
     } catch {}
 
+    invalidateServerCaches('makers');
+
     return res.json({ success: true, hidePhoto, makerSlug: targetSlug });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -9472,14 +9909,15 @@ async function buildPublicMakersDirectory() {
   };
 }
 
-app.get('/api/makers/public', async (_req: Request, res: Response) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+app.get('/api/makers/public', async (req: Request, res: Response) => {
   try {
-    const directory = await buildPublicMakersDirectory();
-    return res.json({
-      success: true,
-      count: directory.storefronts.length,
-      makers: directory.storefronts,
+    return await sendCachedJson(req, res, 'public_makers_directory', 'makers', 20000, async () => {
+      const directory = await buildPublicMakersDirectory();
+      return {
+        success: true,
+        count: directory.storefronts.length,
+        makers: directory.storefronts,
+      };
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -9487,19 +9925,34 @@ app.get('/api/makers/public', async (_req: Request, res: Response) => {
 });
 
 app.get('/api/makers/public/:slug', async (req: Request, res: Response) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
     const targetSlug = toUrlSlug(String(req.params.slug || ''));
-    const directory = await buildPublicMakersDirectory();
-    const matched = directory.storefronts.find(
-      (m) => m.slug === targetSlug || String(m.id).toLowerCase() === String(req.params.slug || '').toLowerCase()
+    const rawSlug = String(req.params.slug || '').toLowerCase();
+    const cacheKey = `public_maker_slug:${targetSlug || rawSlug}`;
+    const entry = serverJsonCache.get('public_makers_directory');
+    let storefronts: any[] | null = null;
+    if (entry && entry.expiresAt > Date.now()) {
+      try {
+        storefronts = JSON.parse(entry.bodyStr)?.makers || null;
+      } catch {}
+    }
+    if (!storefronts) {
+      const directory = await buildPublicMakersDirectory();
+      storefronts = directory.storefronts;
+    }
+
+    const matched = storefronts.find(
+      (m) => m.slug === targetSlug || String(m.id).toLowerCase() === rawSlug
     );
 
     if (!matched) {
       return res.status(404).json({ success: false, error: 'Maker storefront not found.' });
     }
 
-    return res.json({ success: true, maker: matched });
+    return await sendCachedJson(req, res, cacheKey, 'makers', 20000, async () => ({
+      success: true,
+      maker: matched,
+    }));
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -9509,24 +9962,25 @@ app.get('/api/makers/public/:slug', async (req: Request, res: Response) => {
 // Verified Marketplace Counts Endpoint (/api/marketplace/stats)
 // Strictly factual DB-derived counts without inflated or invented claims.
 // -------------------------------------------------------------
-app.get('/api/marketplace/stats', async (_req: Request, res: Response) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+app.get('/api/marketplace/stats', async (req: Request, res: Response) => {
   try {
-    const [directory, makerEarningPercent] = await Promise.all([
-      buildPublicMakersDirectory(),
-      getAuthoritativeMakerCommissionPercent(),
-    ]);
+    return await sendCachedJson(req, res, 'public_marketplace_stats', 'stats', 20000, async () => {
+      const [directory, makerEarningPercent] = await Promise.all([
+        buildPublicMakersDirectory(),
+        getAuthoritativeMakerCommissionPercent(),
+      ]);
 
-    return res.json({
-      success: true,
-      stats: {
-        publishedProductsCount: directory.publishedProductsCount,
-        registeredMakersCount: directory.totalMakersProfilesCount,
-        approvedMakersCount: directory.approvedMakersCount,
-        activeMakersCount: directory.activeMakersCount,
-        verifiedReviewsCount: directory.verifiedReviewsCount,
-        makerEarningPercent,
-      },
+      return {
+        success: true,
+        stats: {
+          publishedProductsCount: directory.publishedProductsCount,
+          registeredMakersCount: directory.totalMakersProfilesCount,
+          approvedMakersCount: directory.approvedMakersCount,
+          activeMakersCount: directory.activeMakersCount,
+          verifiedReviewsCount: directory.verifiedReviewsCount,
+          makerEarningPercent,
+        },
+      };
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -9545,14 +9999,48 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        maxAge: '1y',
+        immutable: true,
+        setHeaders: (res, filePath) => {
+          const norm = filePath.replace(/\\/g, '/');
+          if (norm.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (norm.includes('/assets/aistudio/')) {
+            res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
+          }
+        },
+      })
+    );
     app.get('*', (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.resolve(distPath, 'index.html'));
     });
   }
 
   app.listen(Number(PORT), '0.0.0.0', () => {
     console.log(`🚀 ArtisansKart full-stack server running on http://0.0.0.0:${PORT}`);
+    setTimeout(async () => {
+      try {
+        const { data } = await supabaseReadClient
+          .from('products')
+          .select('image_url, gallery_urls, is_published, visibility')
+          .order('created_at', { ascending: false })
+          .limit(12);
+        const warmUrls: string[] = [];
+        for (const row of Array.isArray(data) ? data : []) {
+          if ((row as any).is_published === false || (row as any).visibility === 'hidden') continue;
+          if ((row as any).image_url) warmUrls.push(String((row as any).image_url));
+          if (Array.isArray((row as any).gallery_urls)) {
+            for (const gUrl of (row as any).gallery_urls.slice(0, 4)) {
+              if (gUrl) warmUrls.push(String(gUrl));
+            }
+          }
+        }
+        prewarmImageUrls(warmUrls);
+      } catch {}
+    }, 1500);
   });
 }
 

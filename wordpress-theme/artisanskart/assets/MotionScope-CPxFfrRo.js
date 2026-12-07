@@ -1,0 +1,1 @@
+import{j as o}from"./vendor-react-BHsF7_lD.js";import{L as r,d as i,M as n}from"./vendor-motion-ItrMHGbV.js";const a=({children:t})=>o.jsx(r,{features:i,children:o.jsx(n,{reducedMotion:"user",children:t})});export{a as MotionScope};

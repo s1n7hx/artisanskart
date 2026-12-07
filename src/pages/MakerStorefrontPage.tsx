@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { motion } from 'motion/react';
+import { Link, useParams } from 'react-router-dom';
+import { m } from 'motion/react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -21,7 +21,8 @@ import {
 import { slugify } from '../types';
 import { SEO } from '../components/SEO';
 import { StorefrontProductCard } from '../components/StorefrontProductCard';
-import { ScrollReveal, StaggerGrid, StaggerItem, CRAFT_EASE } from '../components/MotionPrimitives';
+import { StaggerGrid, StaggerItem } from '../components/MotionPrimitives';
+import { OptimizedImage } from '../components/OptimizedImage';
 
 const FALLBACK_CRAFT_SVG =
   'data:image/svg+xml;utf8,' +
@@ -206,18 +207,22 @@ export const MakerStorefrontPage: React.FC = () => {
           <div className="flex flex-col md:flex-row md:items-center gap-6 justify-between">
             <div className="flex items-start sm:items-center gap-5">
               {showMakerAvatar ? (
-                <img
+                <OptimizedImage
                   src={selectedMaker.avatarUrl}
                   alt={selectedMaker.name}
+                  optimizeWidth={160}
+                  width={96}
+                  height={96}
                   className="w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover border-2 border-[#e7e0d8] shrink-0 shadow-xs"
-                  referrerPolicy="no-referrer"
                 />
               ) : selectedMaker.hidePhoto && selectedMaker.studioLogoUrl ? (
-                <img
+                <OptimizedImage
                   src={selectedMaker.studioLogoUrl}
                   alt={selectedMaker.studio || selectedMaker.name}
+                  optimizeWidth={160}
+                  width={96}
+                  height={96}
                   className="w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover border-2 border-[#e7e0d8] shrink-0 shadow-xs"
-                  referrerPolicy="no-referrer"
                 />
               ) : (
                 <div
@@ -308,7 +313,7 @@ export const MakerStorefrontPage: React.FC = () => {
                       }`}
                     >
                       {isActive && (
-                        <motion.span
+                        <m.span
                           layoutId="makerCategoryPill"
                           transition={{ type: 'spring', stiffness: 420, damping: 32 }}
                           className="absolute inset-0 rounded-full bg-[#C85A32] shadow-xs -z-0"
@@ -446,87 +451,92 @@ export const MakerStorefrontPage: React.FC = () => {
             const showAvatar = Boolean(maker.avatarUrl && !maker.hidePhoto);
             return (
               <StaggerItem key={maker.id || targetSlug}>
-                <motion.div whileHover={{ y: -4 }} transition={{ duration: 0.22, ease: CRAFT_EASE }} className="h-full">
-                  <Link
-                    to={`/makers/${targetSlug}`}
-                    className="group bg-white rounded-2xl border border-[#e7e0d8] overflow-hidden hover:border-[#C85A32]/50 hover:shadow-md transition flex flex-col h-full"
-                  >
-                    {/* Preview Strip */}
-                    <div className="h-44 bg-[#FAF9F6] relative overflow-hidden border-b border-[#e7e0d8]">
-                      {previewImg ? (
-                        <img
-                          src={previewImg}
-                          alt={`${maker.name} — ${maker.craftSpecialty}`}
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                <Link
+                  to={`/makers/${targetSlug}`}
+                  className="group card-hover bg-white rounded-2xl border border-[#e7e0d8] overflow-hidden hover:border-[#C85A32]/50 transition flex flex-col h-full"
+                >
+                  {/* Preview Strip */}
+                  <div className="h-44 bg-[#FAF9F6] relative overflow-hidden border-b border-[#e7e0d8]">
+                    {previewImg ? (
+                      <OptimizedImage
+                        src={previewImg}
+                        alt={`${maker.name} — ${maker.craftSpecialty}`}
+                        optimizeWidth={480}
+                        responsiveWidths={[320, 480]}
+                        sizes="(max-width: 640px) 92vw, 400px"
+                        width={400}
+                        height={176}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-slate-300">
+                        <Sparkles className="w-8 h-8" />
+                      </div>
+                    )}
+                    <span className="absolute top-3 left-3 bg-white/95 text-[#1E293B] text-[11px] font-semibold px-3 py-1 rounded-full border border-[#e7e0d8]">
+                      {maker.productsCount} {maker.productsCount === 1 ? 'Craft' : 'Crafts'}
+                    </span>
+                  </div>
+
+                  {/* Studio Details */}
+                  <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
+                    <div className="flex items-start gap-3.5">
+                      {showAvatar ? (
+                        <OptimizedImage
+                          src={maker.avatarUrl}
+                          alt={maker.name}
+                          optimizeWidth={96}
+                          width={44}
+                          height={44}
+                          className="w-11 h-11 rounded-full object-cover border border-[#e7e0d8] shrink-0"
+                        />
+                      ) : maker.hidePhoto && maker.studioLogoUrl ? (
+                        <OptimizedImage
+                          src={maker.studioLogoUrl}
+                          alt={maker.studio || maker.name}
+                          optimizeWidth={96}
+                          width={44}
+                          height={44}
+                          className="w-11 h-11 rounded-full object-cover border border-[#e7e0d8] shrink-0"
                         />
                       ) : (
-                        <div className="w-full h-full flex items-center justify-center text-slate-300">
-                          <Sparkles className="w-8 h-8" />
+                        <div className="w-11 h-11 rounded-full bg-[#C85A32]/10 border border-[#C85A32]/20 text-[#C85A32] font-black text-lg flex items-center justify-center shrink-0">
+                          {maker.name.charAt(0).toUpperCase()}
                         </div>
                       )}
-                      <span className="absolute top-3 left-3 bg-white/95 text-[#1E293B] text-[11px] font-semibold px-3 py-1 rounded-full border border-[#e7e0d8]">
-                        {maker.productsCount} {maker.productsCount === 1 ? 'Craft' : 'Crafts'}
-                      </span>
-                    </div>
-
-                    {/* Studio Details */}
-                    <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
-                      <div className="flex items-start gap-3.5">
-                        {showAvatar ? (
-                          <img
-                            src={maker.avatarUrl}
-                            alt={maker.name}
-                            className="w-11 h-11 rounded-full object-cover border border-[#e7e0d8] shrink-0"
-                            referrerPolicy="no-referrer"
-                          />
-                        ) : maker.hidePhoto && maker.studioLogoUrl ? (
-                          <img
-                            src={maker.studioLogoUrl}
-                            alt={maker.studio || maker.name}
-                            className="w-11 h-11 rounded-full object-cover border border-[#e7e0d8] shrink-0"
-                            referrerPolicy="no-referrer"
-                          />
-                        ) : (
-                          <div className="w-11 h-11 rounded-full bg-[#C85A32]/10 border border-[#C85A32]/20 text-[#C85A32] font-black text-lg flex items-center justify-center shrink-0">
-                            {maker.name.charAt(0).toUpperCase()}
-                          </div>
-                        )}
-                        <div className="space-y-1 min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C85A32] truncate">
-                              {maker.craftSpecialty}
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C85A32] truncate">
+                            {maker.craftSpecialty}
+                          </span>
+                          {maker.reviewCount > 0 && (
+                            <span className="text-xs font-bold text-slate-700 flex items-center gap-1 shrink-0">
+                              <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                              {maker.averageRating}
                             </span>
-                            {maker.reviewCount > 0 && (
-                              <span className="text-xs font-bold text-slate-700 flex items-center gap-1 shrink-0">
-                                <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                                {maker.averageRating}
-                              </span>
-                            )}
-                          </div>
-                          <h2 className="text-lg font-bold text-[#1E293B] group-hover:text-[#C85A32] transition truncate">
-                            {maker.name}
-                          </h2>
-                          <p className="text-xs text-slate-500 flex items-center gap-1 truncate">
-                            <Building2 className="w-3.5 h-3.5 shrink-0" />
-                            <span className="truncate">{maker.studio}</span>
-                          </p>
-                          {maker.bio && (
-                            <p className="text-xs text-slate-600 line-clamp-2 pt-1 leading-relaxed">
-                              {maker.bio}
-                            </p>
                           )}
                         </div>
-                      </div>
-
-                      <div className="pt-3 border-t border-[#f0eae1] flex items-center justify-between text-xs font-bold text-[#1E293B] group-hover:text-[#C85A32] transition">
-                        <span>Visit Studio Storefront</span>
-                        <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
+                        <h2 className="text-lg font-bold text-[#1E293B] group-hover:text-[#C85A32] transition truncate">
+                          {maker.name}
+                        </h2>
+                        <p className="text-xs text-slate-500 flex items-center gap-1 truncate">
+                          <Building2 className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{maker.studio}</span>
+                        </p>
+                        {maker.bio && (
+                          <p className="text-xs text-slate-600 line-clamp-2 pt-1 leading-relaxed">
+                            {maker.bio}
+                          </p>
+                        )}
                       </div>
                     </div>
-                  </Link>
-                </motion.div>
+
+                    <div className="pt-3 border-t border-[#f0eae1] flex items-center justify-between text-xs font-bold text-[#1E293B] group-hover:text-[#C85A32] transition">
+                      <span>Visit Studio Storefront</span>
+                      <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
+                    </div>
+                  </div>
+                </Link>
               </StaggerItem>
             );
           })}

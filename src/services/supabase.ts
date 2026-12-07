@@ -688,14 +688,14 @@ export async function uploadImageToBucket(file: File, bucket = 'cms-assets'): Pr
   let targetBucket = bucket;
   let { error: uploadError } = await supabase.storage
     .from(targetBucket)
-    .upload(filePath, file, { upsert: true, contentType: file.type || 'image/jpeg' });
+    .upload(filePath, file, { upsert: true, contentType: file.type || 'image/jpeg', cacheControl: '31536000' });
 
   // If target bucket failed and wasn't cms-assets, fallback attempt to cms-assets
   if (uploadError && targetBucket !== 'cms-assets') {
     targetBucket = 'cms-assets';
     const fallbackRes = await supabase.storage
       .from('cms-assets')
-      .upload(filePath, file, { upsert: true, contentType: file.type || 'image/jpeg' });
+      .upload(filePath, file, { upsert: true, contentType: file.type || 'image/jpeg', cacheControl: '31536000' });
     uploadError = fallbackRes.error;
   }
 
@@ -707,17 +707,18 @@ export async function uploadImageToBucket(file: File, bucket = 'cms-assets'): Pr
 
 /**
  * Universal image processor for device uploads:
- * 1. Tries Supabase Storage bucket first.
- * 2. If storage bucket is not configured or throws an error, compresses the file
- *    using HTML5 Canvas into a lightweight, high-fidelity base64 Data URL so
- *    the picture persists seamlessly across browser reloads and sessions.
+ * 1. Resizes and converts raster images to lightweight WebP on Canvas.
+ * 2. Uploads through /api/media/upload (sharp optimization + Storage + Media Library).
+ * 3. Falls back safely to direct Storage bucket or lightweight Data URL if needed.
  */
 export async function processAndUploadImage(
   file: File,
   bucket = 'cms-assets',
   folder = 'general'
 ): Promise<string> {
-  // 1. Read and resize via Canvas when possible for crisp optimization
+  let outputMime = file.type || 'image/jpeg';
+
+  // 1. Read and resize via Canvas when possible for crisp WebP optimization
   const compressedDataUrl: string = await new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Failed to read image file'));
@@ -753,8 +754,15 @@ export async function processAndUploadImage(
         if (!ctx) return resolve(result);
 
         ctx.drawImage(img, 0, 0, width, height);
-        const targetMime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-        resolve(canvas.toDataURL(targetMime, 0.86));
+        const webpDataUrl = canvas.toDataURL('image/webp', 0.84);
+        if (webpDataUrl.startsWith('data:image/webp')) {
+          outputMime = 'image/webp';
+          resolve(webpDataUrl);
+        } else {
+          const fallbackMime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+          outputMime = fallbackMime;
+          resolve(canvas.toDataURL(fallbackMime, 0.85));
+        }
       };
       img.src = result;
     };
@@ -774,7 +782,7 @@ export async function processAndUploadImage(
         body: JSON.stringify({
           dataUrl: compressedDataUrl,
           fileName: file.name,
-          mimeType: file.type || 'image/jpeg',
+          mimeType: outputMime,
           folder,
         }),
       });
@@ -837,27 +845,47 @@ export async function savePlatformSettings(settings: { makerEarningPercent: numb
 }
 
 // -------------------------------------------------------------
-// Product Catalog Operations
+// Product Catalog Operations (with in-flight request deduplication)
 // -------------------------------------------------------------
-export async function fetchSupabaseProducts(includeHidden = false): Promise<Product[] | null> {
-  // 1. Try server API endpoint (uses service role key & cache: no-store)
-  try {
-    const headers: Record<string, string> = {};
-    if (includeHidden) {
-      const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-      if (session?.access_token) headers['Authorization'] = `Bearer ${session.access_token}`;
-    }
-    const res = await fetch(`/api/products${includeHidden ? '?includeHidden=1' : ''}`, {
-      headers,
-      cache: 'no-store',
-    });
-    if (res.ok) {
-      const serverData = await res.json();
-      if (serverData.success && Array.isArray(serverData.products)) {
-        return serverData.products;
+let inFlightPublicProducts: Promise<Product[] | null> | null = null;
+
+export async function fetchSupabaseProducts(includeHidden = false, forceFresh = false): Promise<Product[] | null> {
+  if (!includeHidden && !forceFresh && inFlightPublicProducts) {
+    return inFlightPublicProducts;
+  }
+
+  const runFetch = async (): Promise<Product[] | null> => {
+    // 1. Try server API endpoint (ETag cached on public path; live no-store when includeHidden or forceFresh)
+    try {
+      const headers: Record<string, string> = {};
+      if (includeHidden) {
+        const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+        if (session?.access_token) headers['Authorization'] = `Bearer ${session.access_token}`;
       }
-    }
-  } catch (e) {}
+      const res = await fetch(`/api/products${includeHidden ? '?includeHidden=1' : ''}`, {
+        headers,
+        ...(includeHidden || forceFresh ? { cache: 'no-store' as RequestCache } : {}),
+      });
+      if (res.ok) {
+        const serverData = await res.json();
+        if (serverData.success && Array.isArray(serverData.products)) {
+          return serverData.products;
+        }
+      }
+    } catch (e) {}
+    return null;
+  };
+
+  if (!includeHidden && !forceFresh) {
+    inFlightPublicProducts = runFetch().finally(() => {
+      inFlightPublicProducts = null;
+    });
+    const serverProducts = await inFlightPublicProducts;
+    if (serverProducts !== null) return serverProducts;
+  } else {
+    const serverProducts = await runFetch();
+    if (serverProducts !== null) return serverProducts;
+  }
 
   // 2. Client-side SDK fallback
   try {
@@ -1285,63 +1313,101 @@ export interface PersistedProductReview {
   createdAt: string;
 }
 
-export async function fetchMarketplaceStats(): Promise<MarketplaceStats | null> {
-  try {
-    const res = await fetch('/api/marketplace/stats', { cache: 'no-store' });
-    if (res.ok) {
-      const json = await res.json();
-      if (json.success && json.stats) return json.stats;
-    }
-  } catch {}
-  return null;
+const inFlightReadCache = new Map<string, Promise<any>>();
+
+function dedupePublicRead<T>(key: string, fn: () => Promise<T>, bypass = false): Promise<T> {
+  if (!bypass && inFlightReadCache.has(key)) {
+    return inFlightReadCache.get(key) as Promise<T>;
+  }
+  const p = fn().finally(() => {
+    inFlightReadCache.delete(key);
+  });
+  if (!bypass) inFlightReadCache.set(key, p);
+  return p;
 }
 
-export async function fetchPublicMakers(): Promise<PublicMakerStorefront[]> {
-  try {
-    const res = await fetch('/api/makers/public', { cache: 'no-store' });
-    if (res.ok) {
-      const json = await res.json();
-      if (json.success && Array.isArray(json.makers)) return json.makers;
-    }
-  } catch {}
-  return [];
+export async function fetchMarketplaceStats(forceFresh = false): Promise<MarketplaceStats | null> {
+  return dedupePublicRead(
+    'stats',
+    async () => {
+      try {
+        const res = await fetch('/api/marketplace/stats', forceFresh ? { cache: 'no-store' } : undefined);
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && json.stats) return json.stats;
+        }
+      } catch {}
+      return null;
+    },
+    forceFresh
+  );
 }
 
-export async function fetchPublicMakerBySlug(slug: string): Promise<PublicMakerStorefront | null> {
-  try {
-    const res = await fetch(`/api/makers/public/${encodeURIComponent(slug)}`, { cache: 'no-store' });
-    if (res.ok) {
-      const json = await res.json();
-      if (json.success && json.maker) return json.maker;
-    }
-  } catch {}
-  return null;
+export async function fetchPublicMakers(forceFresh = false): Promise<PublicMakerStorefront[]> {
+  return dedupePublicRead(
+    'public_makers',
+    async () => {
+      try {
+        const res = await fetch('/api/makers/public', forceFresh ? { cache: 'no-store' } : undefined);
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && Array.isArray(json.makers)) return json.makers;
+        }
+      } catch {}
+      return [];
+    },
+    forceFresh
+  );
+}
+
+export async function fetchPublicMakerBySlug(slug: string, forceFresh = false): Promise<PublicMakerStorefront | null> {
+  return dedupePublicRead(
+    `maker_slug:${slug}`,
+    async () => {
+      try {
+        const res = await fetch(`/api/makers/public/${encodeURIComponent(slug)}`, forceFresh ? { cache: 'no-store' } : undefined);
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && json.maker) return json.maker;
+        }
+      } catch {}
+      return null;
+    },
+    forceFresh
+  );
 }
 
 export async function fetchProductReviewsApi(params?: {
   productId?: number;
   productUuid?: string;
   makerSlug?: string;
-}): Promise<{ reviews: PersistedProductReview[]; averageRating: number; count: number }> {
-  try {
-    const qs = new URLSearchParams();
-    if (params?.productId) qs.set('productId', String(params.productId));
-    if (params?.productUuid) qs.set('productUuid', params.productUuid);
-    if (params?.makerSlug) qs.set('makerSlug', params.makerSlug);
+}, forceFresh = false): Promise<{ reviews: PersistedProductReview[]; averageRating: number; count: number }> {
+  const qs = new URLSearchParams();
+  if (params?.productId) qs.set('productId', String(params.productId));
+  if (params?.productUuid) qs.set('productUuid', params.productUuid);
+  if (params?.makerSlug) qs.set('makerSlug', params.makerSlug);
+  const querySuffix = qs.toString() ? `?${qs.toString()}` : '';
 
-    const res = await fetch(`/api/reviews${qs.toString() ? `?${qs.toString()}` : ''}`, { cache: 'no-store' });
-    if (res.ok) {
-      const json = await res.json();
-      if (json.success) {
-        return {
-          reviews: Array.isArray(json.reviews) ? json.reviews : [],
-          averageRating: Number(json.averageRating || 0),
-          count: Number(json.count || 0),
-        };
-      }
-    }
-  } catch {}
-  return { reviews: [], averageRating: 0, count: 0 };
+  return dedupePublicRead(
+    `reviews:${querySuffix}`,
+    async () => {
+      try {
+        const res = await fetch(`/api/reviews${querySuffix}`, forceFresh ? { cache: 'no-store' } : undefined);
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success) {
+            return {
+              reviews: Array.isArray(json.reviews) ? json.reviews : [],
+              averageRating: Number(json.averageRating || 0),
+              count: Number(json.count || 0),
+            };
+          }
+        }
+      } catch {}
+      return { reviews: [], averageRating: 0, count: 0 };
+    },
+    forceFresh
+  );
 }
 
 export async function submitProductReviewApi(payload: {

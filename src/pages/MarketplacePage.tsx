@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import {
   ShoppingCart,
   Search,
@@ -15,6 +15,7 @@ import { getProductSlug } from '../types';
 import { SEO } from '../components/SEO';
 import { StorefrontProductCard } from '../components/StorefrontProductCard';
 import { ScrollReveal, StaggerGrid, StaggerItem, CRAFT_EASE } from '../components/MotionPrimitives';
+import { OptimizedImage } from '../components/OptimizedImage';
 
 const FALLBACK_CRAFT_SVG =
   'data:image/svg+xml;utf8,' +
@@ -46,6 +47,7 @@ export const MarketplacePage: React.FC = () => {
   const [priceRange, setPriceRange] = useState<PriceRangeOption>('all');
   const [savedOnly, setSavedOnly] = useState(searchParams.get('saved') === 'true');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(16);
 
   // Sync URL query params (`?category=...` & `?saved=true`)
   useEffect(() => {
@@ -55,6 +57,11 @@ export const MarketplacePage: React.FC = () => {
     }
     setSavedOnly(searchParams.get('saved') === 'true');
   }, [searchParams, setActiveCategory]);
+
+  // Reset pagination whenever active filters or search change
+  useEffect(() => {
+    setVisibleCount(16);
+  }, [activeCategory, sortBy, priceRange, savedOnly, searchTerm]);
 
   const allCategories = useMemo(() => {
     const activeCmsNames = (cmsCategories || [])
@@ -192,7 +199,7 @@ export const MarketplacePage: React.FC = () => {
               }`}
             >
               {isActive && (
-                <motion.span
+                <m.span
                   layoutId="marketplaceCategoryPill"
                   transition={{ type: 'spring', stiffness: 420, damping: 32 }}
                   className="absolute inset-0 rounded-full bg-[#C85A32] shadow-sm -z-0"
@@ -232,7 +239,7 @@ export const MarketplacePage: React.FC = () => {
 
             <AnimatePresence>
               {isSearchFocused && searchSuggestions.length > 0 && (
-                <motion.div
+                <m.div
                   initial={{ opacity: 0, y: 6, scale: 0.98 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 4, scale: 0.98 }}
@@ -246,8 +253,12 @@ export const MarketplacePage: React.FC = () => {
                       onMouseDown={() => navigate(`/product/${getProductSlug(s)}`)}
                       className="w-full px-3.5 py-2.5 flex items-center gap-3 hover:bg-[#FAF9F6] text-left cursor-pointer transition"
                     >
-                      <img
+                      <OptimizedImage
                         src={s.image || FALLBACK_CRAFT_SVG}
+                        fallbackSrc={FALLBACK_CRAFT_SVG}
+                        optimizeWidth={96}
+                        width={36}
+                        height={36}
                         alt={s.title}
                         className="w-9 h-9 rounded-full object-cover bg-slate-100 shrink-0"
                       />
@@ -262,7 +273,7 @@ export const MarketplacePage: React.FC = () => {
                       </span>
                     </button>
                   ))}
-                </motion.div>
+                </m.div>
               )}
             </AnimatePresence>
           </div>
@@ -301,7 +312,7 @@ export const MarketplacePage: React.FC = () => {
 
           {/* Saved Wishlist Filter */}
           <div className="md:col-span-2">
-            <motion.button
+            <m.button
               type="button"
               whileTap={{ scale: 0.96 }}
               onClick={handleToggleSavedOnly}
@@ -313,7 +324,7 @@ export const MarketplacePage: React.FC = () => {
             >
               <Heart className={`w-3.5 h-3.5 ${savedOnly ? 'fill-rose-500 text-rose-500' : ''}`} />
               <span>Saved ({wishlistCount})</span>
-            </motion.button>
+            </m.button>
           </div>
         </div>
 
@@ -359,20 +370,34 @@ export const MarketplacePage: React.FC = () => {
 
       {/* Interactive Product Grid */}
       {filtered.length > 0 ? (
-        <StaggerGrid
-          key={`${activeCategory}-${sortBy}-${priceRange}-${savedOnly}-${term}`}
-          immediate
-          stagger={0.035}
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6"
-        >
-          {filtered.map((p) => (
-            <StaggerItem key={p.id}>
-              <StorefrontProductCard product={p} />
-            </StaggerItem>
-          ))}
-        </StaggerGrid>
+        <div className="space-y-8">
+          <StaggerGrid
+            key={`${activeCategory}-${sortBy}-${priceRange}-${savedOnly}-${term}`}
+            immediate
+            stagger={0.035}
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6"
+          >
+            {filtered.slice(0, visibleCount).map((p) => (
+              <StaggerItem key={p.id}>
+                <StorefrontProductCard product={p} />
+              </StaggerItem>
+            ))}
+          </StaggerGrid>
+
+          {visibleCount < filtered.length && (
+            <div className="text-center pt-2">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((prev) => prev + 16)}
+                className="btn-press inline-flex items-center gap-2 px-8 py-3 rounded-full bg-white border border-[#e7e0d8] hover:border-[#C85A32] text-sm font-bold text-[#1E293B] hover:text-[#C85A32] transition cursor-pointer shadow-xs"
+              >
+                <span>Load More Creations ({filtered.length - visibleCount} remaining)</span>
+              </button>
+            </div>
+          )}
+        </div>
       ) : (
-        <motion.div
+        <m.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.25, ease: CRAFT_EASE }}
@@ -392,7 +417,7 @@ export const MarketplacePage: React.FC = () => {
           >
             Reset All Filters
           </button>
-        </motion.div>
+        </m.div>
       )}
     </div>
   );

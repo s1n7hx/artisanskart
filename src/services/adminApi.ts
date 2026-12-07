@@ -21,6 +21,14 @@ export interface SiteBundlePayload {
   collections: CollectionItem[];
   cmsPages: Record<string, CmsPageRecord>;
   makerEarningPercent?: number;
+  stats?: {
+    publishedProductsCount: number;
+    registeredMakersCount: number;
+    approvedMakersCount: number;
+    activeMakersCount: number;
+    verifiedReviewsCount: number;
+    makerEarningPercent: number;
+  };
 }
 
 export interface AdminMakerFullItem {
@@ -116,27 +124,36 @@ async function parseJsonOrThrow(res: Response) {
   return json;
 }
 
-// -------------------------------------------------------------
-// Public Non-Cached Storefront CMS Bundle
-// -------------------------------------------------------------
-export async function fetchSiteBundle(): Promise<SiteBundlePayload | null> {
-  try {
-    const res = await fetch('/api/site-bundle', { cache: 'no-store' });
-    if (!res.ok) return null;
-    const json = await res.json();
-    if (json?.success) {
-      return {
-        websiteSettings: json.websiteSettings,
-        homepageConfig: json.homepageConfig,
-        navigationLinks: json.navigationLinks || [],
-        categories: json.categories || [],
-        collections: json.collections || [],
-        cmsPages: json.cmsPages || {},
-        makerEarningPercent: typeof json.makerEarningPercent === 'number' ? json.makerEarningPercent : undefined,
-      };
-    }
-  } catch {}
-  return null;
+// Public Storefront CMS Bundle (supports conditional ETag cache on boot, or fresh no-store after admin mutations)
+let inFlightSiteBundle: Promise<SiteBundlePayload | null> | null = null;
+
+export async function fetchSiteBundle(fresh = false): Promise<SiteBundlePayload | null> {
+  if (!fresh && inFlightSiteBundle) return inFlightSiteBundle;
+  const run = (async () => {
+    try {
+      const res = await fetch('/api/site-bundle', fresh ? { cache: 'no-store' } : undefined);
+      if (!res.ok) return null;
+      const json = await res.json();
+      if (json?.success) {
+        return {
+          websiteSettings: json.websiteSettings,
+          homepageConfig: json.homepageConfig,
+          navigationLinks: json.navigationLinks || [],
+          categories: json.categories || [],
+          collections: json.collections || [],
+          cmsPages: json.cmsPages || {},
+          makerEarningPercent: typeof json.makerEarningPercent === 'number' ? json.makerEarningPercent : undefined,
+          stats: json.stats || undefined,
+        };
+      }
+    } catch {}
+    return null;
+  })().finally(() => {
+    if (!fresh) inFlightSiteBundle = null;
+  });
+
+  if (!fresh) inFlightSiteBundle = run;
+  return run;
 }
 
 // -------------------------------------------------------------

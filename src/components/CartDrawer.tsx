@@ -1,10 +1,11 @@
 import React, { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import { ShoppingBag, X, CreditCard, Truck, Sparkles, ArrowRight, Trash2, CheckCircle2 } from 'lucide-react';
 import { Product, CartItem, getProductSlug } from '../types';
 import { useApp } from '../context/AppContext';
 import { CRAFT_EASE } from './MotionPrimitives';
+import { OptimizedImage } from './OptimizedImage';
 
 interface CartDrawerProps {
   isOpen: boolean;
@@ -59,7 +60,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       {isOpen && (
         <>
           {/* Overlay */}
-          <motion.div
+          <m.div
             key="cart-overlay"
             id="cartOverlay"
             initial={{ opacity: 0 }}
@@ -71,7 +72,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           />
 
           {/* Drawer Panel */}
-          <motion.div
+          <m.div
             key="cart-drawer"
             id="cartDrawer"
             role="dialog"
@@ -96,7 +97,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   <p className="text-[11px] text-slate-500">Handcrafted directly from Indian studios</p>
                 </div>
               </div>
-              <motion.button
+              <m.button
                 type="button"
                 whileTap={{ scale: 0.9 }}
                 onClick={onClose}
@@ -104,7 +105,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 className="w-9 h-9 rounded-full hover:bg-black/5 flex items-center justify-center transition cursor-pointer"
               >
                 <X className="w-5 h-5 text-slate-600" />
-              </motion.button>
+              </m.button>
             </div>
 
             {/* Free Shipping Progress Strip */}
@@ -128,7 +129,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   <span className="text-[11px] text-slate-400 tabular-nums">{freeShippingProgress}%</span>
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-[#e7e0d8] overflow-hidden">
-                  <motion.div
+                  <m.div
                     initial={{ scaleX: 0 }}
                     animate={{ scaleX: freeShippingProgress / 100 }}
                     transition={{ duration: 0.45, ease: CRAFT_EASE }}
@@ -143,7 +144,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             {/* Items List */}
             <div id="cartItems" className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
               {cart.length === 0 ? (
-                <motion.div
+                <m.div
                   initial={{ opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.3, ease: CRAFT_EASE }}
@@ -170,7 +171,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     <span>Explore Marketplace</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
-                </motion.div>
+                </m.div>
               ) : (
                 <AnimatePresence mode="popLayout">
                   {cart.map((item) => {
@@ -178,7 +179,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     if (!p) return null;
                     const slug = getProductSlug(p);
                     return (
-                      <motion.div
+                      <m.div
                         key={item.id}
                         layout
                         initial={{ opacity: 0, y: 12, scale: 0.97 }}
@@ -195,7 +196,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                           }}
                           className="w-20 h-20 rounded-xl overflow-hidden bg-[#FAF9F6] shrink-0 cursor-pointer border border-[#f0eae1]"
                         >
-                          <img src={p.image} alt={p.title} className="w-full h-full object-cover hover:scale-105 transition-transform duration-300" />
+                          <OptimizedImage
+                            src={p.image}
+                            alt={p.title}
+                            optimizeWidth={160}
+                            width={80}
+                            height={80}
+                            className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
+                          />
                         </button>
 
                         <div className="flex-1 min-w-0 flex flex-col justify-between">
@@ -217,7 +225,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
                           <div className="flex items-center justify-between pt-2">
                             <div className="inline-flex items-center rounded-full bg-[#FAF9F6] border border-[#e7e0d8] p-0.5">
-                              <motion.button
+                              <m.button
                                 type="button"
                                 whileTap={{ scale: 0.85 }}
                                 onClick={() => onChangeQty(item.id, -1)}
@@ -225,11 +233,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                 className="w-7 h-7 rounded-full flex items-center justify-center text-sm font-bold text-slate-700 hover:bg-white cursor-pointer transition"
                               >
                                 −
-                              </motion.button>
+                              </m.button>
                               <span className="text-xs font-bold w-6 text-center tabular-nums text-[#1E293B]">
                                 {item.qty}
                               </span>
-                              <motion.button
+                              <m.button
                                 type="button"
                                 whileTap={{ scale: 0.85 }}
                                 onClick={() => onChangeQty(item.id, 1)}
@@ -237,14 +245,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                 className="w-7 h-7 rounded-full flex items-center justify-center text-sm font-bold text-slate-700 hover:bg-white cursor-pointer transition"
                               >
                                 +
-                              </motion.button>
+                              </m.button>
                             </div>
 
                             <div className="flex items-center gap-3">
                               <span className="text-sm font-black text-[#1E293B] tabular-nums">
                                 {formatMoney(p.price * item.qty)}
                               </span>
-                              <motion.button
+                              <m.button
                                 type="button"
                                 whileTap={{ scale: 0.85 }}
                                 onClick={() => onRemove(item.id)}
@@ -252,11 +260,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                 className="p-1.5 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer transition"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
-                              </motion.button>
+                              </m.button>
                             </div>
                           </div>
                         </div>
-                      </motion.div>
+                      </m.div>
                     );
                   })}
                 </AnimatePresence>
@@ -287,7 +295,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </span>
               </div>
 
-              <motion.button
+              <m.button
                 type="button"
                 whileTap={{ scale: 0.98 }}
                 onClick={onProceedCheckout}
@@ -296,9 +304,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               >
                 <CreditCard className="w-4 h-4" />
                 <span>Proceed to Checkout</span>
-              </motion.button>
+              </m.button>
             </div>
-          </motion.div>
+          </m.div>
         </>
       )}
     </AnimatePresence>

@@ -1,26 +1,72 @@
-import React, { useEffect, useState } from 'react';
-import { motion, useScroll, useSpring, useMotionValueEvent, AnimatePresence } from 'motion/react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUp } from 'lucide-react';
 
 export const CRAFT_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
+// Shared singleton IntersectionObserver so dozens of ScrollReveal/StaggerGrid blocks
+// reuse ONE native browser observer instead of spawning 35+ Framer Motion observers.
+type RevealCallback = () => void;
+const revealCallbacks = new WeakMap<Element, RevealCallback>();
+let sharedRevealObserver: IntersectionObserver | null = null;
+
+function getSharedRevealObserver(): IntersectionObserver | null {
+  if (typeof window === 'undefined' || !('IntersectionObserver' in window)) return null;
+  if (!sharedRevealObserver) {
+    sharedRevealObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const cb = revealCallbacks.get(entry.target);
+            if (cb) {
+              cb();
+              revealCallbacks.delete(entry.target);
+            }
+            sharedRevealObserver?.unobserve(entry.target);
+          }
+        }
+      },
+      { rootMargin: '80px 0px', threshold: 0.05 }
+    );
+  }
+  return sharedRevealObserver;
+}
+
 /**
- * Hairline scroll-progress indicator pinned along the very top edge.
- * Strictly animates GPU-composited scaleX.
+ * Lightweight hairline scroll-progress indicator using passive RAF scroll listener
+ * and direct transform mutation (zero React re-renders during scroll).
  */
 export const ScrollProgressBar: React.FC = () => {
-  const { scrollYProgress } = useScroll();
-  const scaleX = useSpring(scrollYProgress, {
-    stiffness: 220,
-    damping: 32,
-    restDelta: 0.001,
-  });
+  const barRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let rafId = 0;
+    const update = () => {
+      rafId = 0;
+      const el = barRef.current;
+      if (!el) return;
+      const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+      const progress = docHeight > 0 ? Math.min(1, Math.max(0, window.scrollY / docHeight)) : 0;
+      el.style.transform = `scaleX(${progress})`;
+    };
+
+    const onScroll = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(update);
+    };
+
+    update();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, []);
 
   return (
-    <motion.div
+    <div
+      ref={barRef}
       aria-hidden="true"
       className="fixed top-0 left-0 right-0 h-[2.5px] bg-gradient-to-r from-[#C85A32] via-[#E6A373] to-[#8A9A86] z-[70] origin-left pointer-events-none"
-      style={{ scaleX }}
+      style={{ transform: 'scaleX(0)' }}
     />
   );
 };
@@ -35,37 +81,63 @@ interface ScrollRevealProps {
 }
 
 /**
- * Clean viewport-triggered scroll reveal using compositor-only transform + opacity.
+ * Clean viewport-triggered scroll reveal using compositor-only CSS transitions
+ * driven by a single shared IntersectionObserver.
  */
 export const ScrollReveal: React.FC<ScrollRevealProps> = ({
   children,
   className = '',
   delay = 0,
   direction = 'up',
-  distance = 22,
-  duration = 0.55,
+  distance = 16,
+  duration = 0.42,
 }) => {
-  const initialOffset =
-    direction === 'up'
-      ? { y: distance, x: 0 }
-      : direction === 'down'
-      ? { y: -distance, x: 0 }
-      : direction === 'left'
-      ? { x: distance, y: 0 }
-      : direction === 'right'
-      ? { x: -distance, y: 0 }
-      : { x: 0, y: 0 };
+  const ref = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      setVisible(true);
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    if (rect.top < window.innerHeight + 60) {
+      setVisible(true);
+      return;
+    }
+    const observer = getSharedRevealObserver();
+    if (!observer) {
+      setVisible(true);
+      return;
+    }
+    revealCallbacks.set(el, () => setVisible(true));
+    observer.observe(el);
+    return () => {
+      revealCallbacks.delete(el);
+      observer.unobserve(el);
+    };
+  }, []);
+
+  const rx = direction === 'left' ? `${distance}px` : direction === 'right' ? `${-distance}px` : '0px';
+  const ry = direction === 'up' ? `${distance}px` : direction === 'down' ? `${-distance}px` : '0px';
 
   return (
-    <motion.div
-      initial={{ opacity: 0, ...initialOffset }}
-      whileInView={{ opacity: 1, x: 0, y: 0 }}
-      viewport={{ once: true, amount: 0.12 }}
-      transition={{ duration, delay, ease: CRAFT_EASE }}
-      className={className}
+    <div
+      ref={ref}
+      className={`${visible ? 'reveal-visible' : 'reveal-hidden'} ${className}`.trim()}
+      style={
+        {
+          '--reveal-x': rx,
+          '--reveal-y': ry,
+          '--reveal-dur': `${Math.round(duration * 1000)}ms`,
+          '--reveal-delay': `${Math.round(delay * 1000)}ms`,
+        } as React.CSSProperties
+      }
     >
       {children}
-    </motion.div>
+    </div>
   );
 };
 
@@ -77,114 +149,56 @@ interface StaggerGridProps {
 }
 
 /**
- * Stagger container for card grids. Set `immediate` when grid items filter dynamically
- * inside an already-visible section so newly filtered cards never wait for a scroll event.
+ * Lightweight stagger container: renders plain CSS grid wrapper without blocking initial paint.
  */
 export const StaggerGrid: React.FC<StaggerGridProps> = ({
   children,
   className = '',
-  stagger = 0.045,
-  immediate = false,
 }) => {
-  const variants = {
-    hidden: {},
-    visible: {
-      transition: {
-        staggerChildren: stagger,
-      },
-    },
-  };
-
-  if (immediate) {
-    return (
-      <motion.div
-        variants={variants}
-        initial="hidden"
-        animate="visible"
-        className={className}
-      >
-        {children}
-      </motion.div>
-    );
-  }
-
-  return (
-    <motion.div
-      variants={variants}
-      initial="hidden"
-      whileInView="visible"
-      viewport={{ once: true, amount: 0.08 }}
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
+  return <div className={className}>{children}</div>;
 };
 
 export const StaggerItem: React.FC<{ children: React.ReactNode; className?: string }> = ({
   children,
   className = '',
 }) => {
-  return (
-    <motion.div
-      variants={{
-        hidden: { opacity: 0, y: 18, scale: 0.985 },
-        visible: {
-          opacity: 1,
-          y: 0,
-          scale: 1,
-          transition: { duration: 0.45, ease: CRAFT_EASE },
-        },
-      }}
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
+  return <div className={className}>{children}</div>;
 };
 
 /**
  * Smooth floating Back-to-Top button revealed after scrolling down 480px.
  */
 export const BackToTopButton: React.FC = () => {
-  const { scrollY } = useScroll();
   const [visible, setVisible] = useState(false);
 
-  useMotionValueEvent(scrollY, 'change', (latest) => {
-    const next = latest > 480;
-    if (next !== visible) {
-      setVisible(next);
-    }
-  });
-
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.scrollY > 480) {
-      setVisible(true);
-    }
+    let rafId = 0;
+    const check = () => {
+      rafId = 0;
+      const next = window.scrollY > 480;
+      setVisible((prev) => (prev === next ? prev : next));
+    };
+    const onScroll = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(check);
+    };
+    check();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
   }, []);
 
-  const handleScrollTop = () => {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  if (!visible) return null;
 
   return (
-    <AnimatePresence>
-      {visible && (
-        <motion.button
-          type="button"
-          onClick={handleScrollTop}
-          aria-label="Scroll back to top"
-          initial={{ opacity: 0, scale: 0.85, y: 14 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.85, y: 14 }}
-          whileHover={{ y: -2, scale: 1.05 }}
-          whileTap={{ scale: 0.94 }}
-          transition={{ duration: 0.22, ease: CRAFT_EASE }}
-          className="fixed bottom-20 md:bottom-6 left-4 md:left-6 z-40 w-11 h-11 rounded-full bg-white/95 backdrop-blur-md border border-[#e7e0d8] text-[#1E293B] hover:border-[#C85A32] hover:text-[#C85A32] shadow-lg flex items-center justify-center cursor-pointer"
-        >
-          <ArrowUp className="w-4 h-4" />
-        </motion.button>
-      )}
-    </AnimatePresence>
+    <button
+      type="button"
+      onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+      aria-label="Scroll back to top"
+      className="fixed bottom-20 md:bottom-6 left-4 md:left-6 z-40 w-11 h-11 rounded-full bg-white/95 backdrop-blur-md border border-[#e7e0d8] text-[#1E293B] hover:border-[#C85A32] hover:text-[#C85A32] hover:-translate-y-0.5 active:scale-95 shadow-lg flex items-center justify-center cursor-pointer transition-all duration-200"
+    >
+      <ArrowUp className="w-4 h-4" />
+    </button>
   );
 };

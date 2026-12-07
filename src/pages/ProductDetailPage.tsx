@@ -1,6 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { AnimatePresence, motion } from 'motion/react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -51,10 +50,17 @@ import {
   fetchPublicMakerBySlug,
   PublicMakerStorefront,
 } from '../services/supabase';
-import { MultiImageUploader } from '../components/MultiImageUploader';
 import { SEO } from '../components/SEO';
 import { StorefrontProductCard } from '../components/StorefrontProductCard';
-import { ScrollReveal, StaggerGrid, StaggerItem, CRAFT_EASE } from '../components/MotionPrimitives';
+import { ScrollReveal, StaggerGrid, StaggerItem } from '../components/MotionPrimitives';
+import { OptimizedImage } from '../components/OptimizedImage';
+import { getOptimizedImageUrl, isImageUrlLikelyCached, prefetchImageUrl } from '../utils/imageOptimizer';
+
+const MultiImageUploader = lazy(() =>
+  import('../components/MultiImageUploader').then((mod) => ({
+    default: mod.MultiImageUploader,
+  }))
+);
 
 const FALLBACK_CRAFT_SVG =
   'data:image/svg+xml;utf8,' +
@@ -67,6 +73,7 @@ export const ProductDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const {
     products,
+    productsLoaded,
     addToCart,
     showToast,
     makerEarningPercent,
@@ -83,15 +90,43 @@ export const ProductDetailPage: React.FC = () => {
   const shippingFee = websiteSettings?.shippingFee ?? 49;
   const freeShippingThreshold = websiteSettings?.freeShippingThreshold ?? 499;
 
-  // Find target product
-  const product = useMemo(() => {
+  // Direct fast lookup fallback if visitor lands directly on /product/:slug before full catalog settles
+  const [directProduct, setDirectProduct] = useState<Product | null>(null);
+  const [directLookupDone, setDirectLookupDone] = useState(false);
+
+  const contextProduct = useMemo(() => {
     return findProductBySlugOrId(products, slug);
   }, [products, slug]);
+
+  useEffect(() => {
+    setDirectProduct(null);
+    if (contextProduct || !slug) {
+      setDirectLookupDone(true);
+      return;
+    }
+    let active = true;
+    setDirectLookupDone(false);
+    fetch(`/api/products/${encodeURIComponent(slug)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data?.success && data.product) {
+          setDirectProduct(data.product);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setDirectLookupDone(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [slug, contextProduct]);
+
+  const product = contextProduct || directProduct;
 
   // Gallery state
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
-  const [isImageLoading, setIsImageLoading] = useState(true);
   const [isZoomed, setIsZoomed] = useState(false);
   const [zoomCoords, setZoomCoords] = useState({ x: 50, y: 50 });
   const touchStartXRef = useRef<number | null>(null);
@@ -182,13 +217,27 @@ export const ProductDetailPage: React.FC = () => {
 
   const activePrice = activeVariant?.price || product?.price || 0;
 
-  // Reset image index when product changes
+  // Trigger background prefetch of secondary gallery slides strictly AFTER primary photo settles
+  const prefetchSecondarySlides = useCallback(() => {
+    if (galleryImages.length <= 1) return;
+    const run = () => {
+      for (const extraUrl of galleryImages.slice(1, 5)) {
+        prefetchImageUrl(extraUrl, 160, 78);
+        prefetchImageUrl(extraUrl, 640, 78);
+      }
+    };
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      (window as any).requestIdleCallback(run, { timeout: 900 });
+    } else if (typeof window !== 'undefined') {
+      globalThis.setTimeout(run, 300);
+    }
+  }, [galleryImages]);
+
   useEffect(() => {
     setActiveImageIndex(0);
-    setIsImageLoading(true);
     setQuantity(1);
     setIsZoomed(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo(0, 0);
 
     // If user previously checked a valid PIN in this session, re-verify real data
     if (pincodeInput && pincodeInput.length === 6 && /^[1-9][0-9]{5}$/.test(pincodeInput)) {
@@ -281,12 +330,8 @@ export const ProductDetailPage: React.FC = () => {
 
     if (Math.abs(diff) > 40 && galleryImages.length > 1) {
       if (diff > 0) {
-        // Swiped Left -> Next image
-        setIsImageLoading(true);
         setActiveImageIndex((prev) => (prev + 1) % galleryImages.length);
       } else {
-        // Swiped Right -> Prev image
-        setIsImageLoading(true);
         setActiveImageIndex((prev) => (prev - 1 + galleryImages.length) % galleryImages.length);
       }
     }
@@ -496,51 +541,30 @@ export const ProductDetailPage: React.FC = () => {
     showToast('All extra pictures removed! Kept primary photo.', 'trash-2');
   };
 
-  // If product not found
-  if (!product) {
-    return (
-      <div className="max-w-7xl mx-auto px-4 py-20 text-center space-y-6">
-        <div className="w-16 h-16 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
-          <PackageCheck className="w-8 h-8" />
-        </div>
-        <h1 className="text-3xl font-black text-[#1E293B]">Craft Not Found</h1>
-        <p className="text-slate-500 max-w-md mx-auto text-sm">
-          The piece you are looking for may have been sold or moved to another studio collection.
-        </p>
-        <Link
-          to="/marketplace"
-          className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#C85A32] text-white font-bold text-sm shadow-md hover:bg-[#a04321] transition"
-        >
-          <ChevronLeft className="w-4 h-4" /> Back to Marketplace
-        </Link>
-      </div>
-    );
-  }
-
-  // Stock calculations
-  const maxStock = Math.max(1, product.inStockCount ?? 15);
+  // Stock & derived calculations (kept unconditional above early returns for React hook safety)
+  const maxStock = product ? Math.max(1, product.inStockCount ?? 15) : 15;
   const inStock = maxStock > 0;
   const discountPercent =
-    product.originalPrice && product.originalPrice > product.price
+    product && product.originalPrice && product.originalPrice > product.price
       ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
       : null;
 
-  const liveReviewCount = persistedReviews.length > 0 ? persistedReviews.length : Number(product.reviews || 0);
+  const liveReviewCount = persistedReviews.length > 0 ? persistedReviews.length : Number(product?.reviews || 0);
   const liveAverageRating =
     persistedReviews.length > 0
       ? Math.round((persistedReviews.reduce((acc, r) => acc + r.rating, 0) / persistedReviews.length) * 10) / 10
-      : Number(product.rating || 0);
+      : Number(product?.rating || 0);
 
-  // Cost split calculations
   const makerShare = Math.round(activePrice * (makerEarningPercent / 100));
   const platformLogisticsShare = Math.max(0, activePrice - makerShare);
 
-  // Related products
-  const relatedProducts = products
-    .filter((p) => p.id !== product.id && p.category === product.category)
-    .slice(0, 4);
+  const relatedProducts = useMemo(() => {
+    if (!product) return [];
+    return products
+      .filter((p) => p.id !== product.id && p.category === product.category)
+      .slice(0, 4);
+  }, [products, product]);
 
-  // Schema.org Product structured data (only include ratings if real reviews exist)
   const productSchema = useMemo(() => {
     if (!product) return null;
     const base: Record<string, any> = {
@@ -588,6 +612,56 @@ export const ProductDetailPage: React.FC = () => {
       { name: product.title, path: `/product/${product.slug || product.id}` },
     ];
   }, [product]);
+
+  // While catalog / direct lookup is still resolving, hold the layout with a crisp matching skeleton (prevents CLS & "Not Found" flash)
+  if (!product && (!productsLoaded || !directLookupDone)) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-10" aria-busy="true">
+        <div className="h-5 w-64 rounded-full img-shimmer border-b border-[#e7e0d8]" />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+          <div className="lg:col-span-7 flex flex-col-reverse sm:flex-row gap-4 items-start">
+            <div className="flex sm:flex-col gap-3 shrink-0">
+              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl img-shimmer" />
+              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl img-shimmer" />
+            </div>
+            <div className="flex-1 w-full rounded-3xl border border-[#e7e0d8] aspect-square img-shimmer" />
+          </div>
+          <div className="lg:col-span-5 space-y-5">
+            <div className="h-6 w-28 rounded-full img-shimmer" />
+            <div className="h-10 w-3/4 rounded-2xl img-shimmer" />
+            <div className="h-4 w-44 rounded-full img-shimmer" />
+            <div className="h-32 w-full rounded-2xl img-shimmer border border-[#e7e0d8]" />
+            <div className="h-20 w-full rounded-2xl img-shimmer border border-[#e7e0d8]" />
+            <div className="flex gap-3 pt-2">
+              <div className="flex-1 h-12 rounded-full img-shimmer" />
+              <div className="flex-1 h-12 rounded-full img-shimmer" />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // If confirmed missing after loading
+  if (!product) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 py-20 text-center space-y-6">
+        <div className="w-16 h-16 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
+          <PackageCheck className="w-8 h-8" />
+        </div>
+        <h1 className="text-3xl font-black text-[#1E293B]">Craft Not Found</h1>
+        <p className="text-slate-500 max-w-md mx-auto text-sm">
+          The piece you are looking for may have been sold or moved to another studio collection.
+        </p>
+        <Link
+          to="/marketplace"
+          className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#C85A32] text-white font-bold text-sm shadow-md hover:bg-[#a04321] transition"
+        >
+          <ChevronLeft className="w-4 h-4" /> Back to Marketplace
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-12">
@@ -644,7 +718,6 @@ export const ProductDetailPage: React.FC = () => {
                       type="button"
                       onClick={() => {
                         if (idx !== activeImageIndex) {
-                          setIsImageLoading(true);
                           setActiveImageIndex(idx);
                         }
                       }}
@@ -655,9 +728,12 @@ export const ProductDetailPage: React.FC = () => {
                           : 'border-slate-200 hover:border-slate-400 opacity-70 hover:opacity-100'
                       }`}
                     >
-                      <img
+                      <OptimizedImage
                         src={imgUrl}
                         alt={`${product.title} angle ${idx + 1}`}
+                        optimizeWidth={160}
+                        width={80}
+                        height={80}
                         className="w-full h-full object-cover"
                       />
                     </button>
@@ -731,7 +807,6 @@ export const ProductDetailPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    setIsImageLoading(true);
                     setActiveImageIndex((prev) => (prev - 1 + galleryImages.length) % galleryImages.length);
                   }}
                   aria-label="Previous photo"
@@ -742,7 +817,6 @@ export const ProductDetailPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    setIsImageLoading(true);
                     setActiveImageIndex((prev) => (prev + 1) % galleryImages.length);
                   }}
                   aria-label="Next photo"
@@ -777,39 +851,58 @@ export const ProductDetailPage: React.FC = () => {
               </button>
             </div>
 
-            {/* Main Image with Hover Zoom Container */}
+            {/* Main Image with Progressive Cached Base Layer + Smooth Hover Zoom */}
             <div
-              className="relative w-full h-full overflow-hidden cursor-crosshair"
+              className="relative w-full h-full overflow-hidden cursor-crosshair bg-[#FAF9F6]"
               onMouseEnter={() => setIsZoomed(true)}
               onMouseLeave={() => setIsZoomed(false)}
               onMouseMove={handleMouseMove}
             >
-              {isImageLoading && (
-                <div className="absolute inset-0 bg-slate-100 animate-pulse flex items-center justify-center text-slate-400 text-xs z-10">
-                  Loading craft imagery...
-                </div>
-              )}
-              <AnimatePresence mode="wait">
-                <motion.img
-                  key={galleryImages[activeImageIndex]}
-                  src={galleryImages[activeImageIndex]}
-                  alt={`${product.title} — Handmade ${product.category || 'Craft'} by ${product.maker || 'Indian Artisan'}`}
-                  loading="eager"
-                  initial={{ opacity: 0.45, scale: 1.015 }}
-                  animate={{ opacity: 1, scale: isZoomed ? 1.5 : 1 }}
-                  exit={{ opacity: 0.35 }}
-                  transition={{ duration: 0.24, ease: CRAFT_EASE }}
-                  onLoad={() => setIsImageLoading(false)}
-                  className="w-full h-full object-cover"
-                  style={
-                    isZoomed
-                      ? {
-                          transformOrigin: `${zoomCoords.x}% ${zoomCoords.y}%`,
-                        }
-                      : undefined
-                  }
-                />
-              </AnimatePresence>
+              <div
+                className="relative w-full h-full transition-transform duration-200 ease-out"
+                style={
+                  isZoomed
+                    ? {
+                        transform: 'scale(1.5)',
+                        transformOrigin: `${zoomCoords.x}% ${zoomCoords.y}%`,
+                      }
+                    : undefined
+                }
+              >
+                {/* Only show progressive cached backdrop when that lower-res tier is already cached in browser */}
+                {(() => {
+                  const activeUrl = galleryImages[activeImageIndex];
+                  const backdropW = activeImageIndex === 0 ? 480 : 160;
+                  const hasCachedBackdrop = isImageUrlLikelyCached(activeUrl, backdropW, 78);
+                  return (
+                    <>
+                      {hasCachedBackdrop && (
+                        <img
+                          src={getOptimizedImageUrl(activeUrl, backdropW, 78)}
+                          alt=""
+                          aria-hidden="true"
+                          referrerPolicy="no-referrer"
+                          className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
+                        />
+                      )}
+                      <OptimizedImage
+                        key={activeUrl}
+                        src={activeUrl}
+                        alt={`${product.title} — Handmade ${product.category || 'Craft'} by ${product.maker || 'Indian Artisan'}`}
+                        priority={true}
+                        transparentBackdrop={hasCachedBackdrop}
+                        optimizeWidth={640}
+                        responsiveWidths={[480, 640, 960]}
+                        sizes="(max-width: 640px) 320px, (max-width: 1024px) 520px, 600px"
+                        width={960}
+                        height={960}
+                        onLoad={activeImageIndex === 0 ? prefetchSecondarySlides : undefined}
+                        className="relative z-[1] w-full h-full object-cover"
+                      />
+                    </>
+                  );
+                })()}
+              </div>
             </div>
           </div>
         </div>
@@ -1021,17 +1114,21 @@ export const ProductDetailPage: React.FC = () => {
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-11 h-11 rounded-full bg-[#C85A32]/10 border border-[#C85A32]/20 overflow-hidden flex items-center justify-center font-bold text-sm text-[#C85A32] shrink-0">
                 {publicMaker && !publicMaker.hidePhoto && publicMaker.avatarUrl ? (
-                  <img
+                  <OptimizedImage
                     src={publicMaker.avatarUrl}
                     alt={product.maker}
-                    referrerPolicy="no-referrer"
+                    optimizeWidth={96}
+                    width={44}
+                    height={44}
                     className="w-full h-full object-cover"
                   />
                 ) : publicMaker?.hidePhoto && publicMaker.studioLogoUrl ? (
-                  <img
+                  <OptimizedImage
                     src={publicMaker.studioLogoUrl}
                     alt={publicMaker.studio || product.maker}
-                    referrerPolicy="no-referrer"
+                    optimizeWidth={96}
+                    width={44}
+                    height={44}
                     className="w-full h-full object-cover"
                   />
                 ) : (
@@ -1100,47 +1197,43 @@ export const ProductDetailPage: React.FC = () => {
           {/* Action Buttons: Add to Cart & Prominent Order Now */}
           <div className="sticky bottom-0 bg-white/95 backdrop-blur-sm -mx-4 px-4 py-3 sm:static sm:p-0 sm:bg-transparent sm:mx-0 z-20 border-t sm:border-t-0 border-[#e7e0d8]">
             <div className="flex items-center gap-2.5 sm:gap-3">
-              <motion.button
+              <button
                 type="button"
-                whileTap={{ scale: 0.96 }}
                 onClick={handleAddToCart}
-                className="flex-1 py-3.5 px-4 rounded-full text-xs sm:text-sm font-bold border-2 border-[#1E293B] text-[#1E293B] hover:bg-[#1E293B] hover:text-white transition flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                className="btn-press flex-1 py-3.5 px-4 rounded-full text-xs sm:text-sm font-bold border-2 border-[#1E293B] text-[#1E293B] hover:bg-[#1E293B] hover:text-white transition flex items-center justify-center gap-2 cursor-pointer shadow-xs"
               >
                 <ShoppingCart className="w-4 h-4" /> Add to Cart
-              </motion.button>
+              </button>
 
-              <motion.button
+              <button
                 type="button"
-                whileTap={{ scale: 0.96 }}
                 onClick={handleOrderNow}
-                className="flex-1 py-3.5 px-4 rounded-full text-xs sm:text-sm font-bold bg-[#C85A32] text-white hover:bg-[#a04321] transition flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-[#C85A32]/25"
+                className="btn-press flex-1 py-3.5 px-4 rounded-full text-xs sm:text-sm font-bold bg-[#C85A32] text-white hover:bg-[#a04321] transition flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-[#C85A32]/25"
               >
                 <Zap className="w-4 h-4 fill-current" /> Order Now
-              </motion.button>
+              </button>
 
-              <motion.button
+              <button
                 type="button"
-                whileTap={{ scale: 0.8 }}
                 onClick={handleToggleWishlist}
                 aria-label="Wishlist craft"
-                className={`p-3.5 rounded-full border transition cursor-pointer shrink-0 ${
+                className={`btn-press p-3.5 rounded-full border transition cursor-pointer shrink-0 ${
                   isWishlisted
                     ? 'border-red-200 bg-red-50 text-red-500'
                     : 'border-slate-200 hover:border-slate-300 text-slate-500'
                 }`}
               >
                 <Heart className={`w-4 h-4 ${isWishlisted ? 'fill-red-500' : ''}`} />
-              </motion.button>
+              </button>
 
-              <motion.button
+              <button
                 type="button"
-                whileTap={{ scale: 0.9 }}
                 onClick={handleShare}
                 aria-label="Share craft"
-                className="p-3.5 rounded-xl border border-slate-200 hover:border-slate-300 text-slate-500 hover:text-slate-800 transition cursor-pointer shrink-0"
+                className="btn-press p-3.5 rounded-xl border border-slate-200 hover:border-slate-300 text-slate-500 hover:text-slate-800 transition cursor-pointer shrink-0"
               >
                 <Share2 className="w-4 h-4" />
-              </motion.button>
+              </button>
             </div>
           </div>
 
@@ -1182,47 +1275,39 @@ export const ProductDetailPage: React.FC = () => {
               )}
             </button>
 
-            <AnimatePresence initial={false}>
-              {isCostBreakdownOpen && (
-                <motion.div
-                  initial={{ opacity: 0, y: -8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -8 }}
-                  transition={{ duration: 0.22, ease: CRAFT_EASE }}
-                  className="p-4 pt-2 space-y-3 bg-[#FAF9F6] border-t border-[#e7e0d8]"
-                >
-                  <div className="h-2.5 rounded-full overflow-hidden flex bg-slate-200">
-                    <div
-                      style={{ width: `${makerEarningPercent}%` }}
-                      className="bg-[#C85A32] transition-all"
-                      title={`Active Maker Allocation (${makerEarningPercent}%)`}
-                    />
-                    <div
-                      style={{ width: `${Math.max(0, 100 - makerEarningPercent)}%` }}
-                      className="bg-[#1E293B] transition-all"
-                      title="Platform Curation, Packaging & Operations"
-                    />
-                  </div>
+            {isCostBreakdownOpen && (
+              <div className="page-enter p-4 pt-2 space-y-3 bg-[#FAF9F6] border-t border-[#e7e0d8]">
+                <div className="h-2.5 rounded-full overflow-hidden flex bg-slate-200">
+                  <div
+                    style={{ width: `${makerEarningPercent}%` }}
+                    className="bg-[#C85A32] transition-all"
+                    title={`Active Maker Allocation (${makerEarningPercent}%)`}
+                  />
+                  <div
+                    style={{ width: `${Math.max(0, 100 - makerEarningPercent)}%` }}
+                    className="bg-[#1E293B] transition-all"
+                    title="Platform Curation, Packaging & Operations"
+                  />
+                </div>
 
-                  <div className="grid grid-cols-2 gap-2.5 text-center text-xs">
-                    <div className="p-2.5 rounded-xl bg-white border border-[#e7e0d8]">
-                      <div className="text-[10px] text-slate-400 uppercase font-bold">Maker Payout Allocation</div>
-                      <div className="font-black text-[#C85A32] text-sm tabular-nums">{formatINR(makerShare)}</div>
-                      <div className="text-[10px] text-slate-500 font-semibold">{makerEarningPercent}% of craft price</div>
-                    </div>
-                    <div className="p-2.5 rounded-xl bg-white border border-[#e7e0d8]">
-                      <div className="text-[10px] text-slate-400 uppercase font-bold">Platform &amp; Fulfillment</div>
-                      <div className="font-black text-[#1E293B] text-sm tabular-nums">{formatINR(platformLogisticsShare)}</div>
-                      <div className="text-[10px] text-slate-500 font-semibold">{100 - makerEarningPercent}% ops &amp; gateway</div>
-                    </div>
+                <div className="grid grid-cols-2 gap-2.5 text-center text-xs">
+                  <div className="p-2.5 rounded-xl bg-white border border-[#e7e0d8]">
+                    <div className="text-[10px] text-slate-400 uppercase font-bold">Maker Payout Allocation</div>
+                    <div className="font-black text-[#C85A32] text-sm tabular-nums">{formatINR(makerShare)}</div>
+                    <div className="text-[10px] text-slate-500 font-semibold">{makerEarningPercent}% of craft price</div>
                   </div>
+                  <div className="p-2.5 rounded-xl bg-white border border-[#e7e0d8]">
+                    <div className="text-[10px] text-slate-400 uppercase font-bold">Platform &amp; Fulfillment</div>
+                    <div className="font-black text-[#1E293B] text-sm tabular-nums">{formatINR(platformLogisticsShare)}</div>
+                    <div className="text-[10px] text-slate-500 font-semibold">{100 - makerEarningPercent}% ops &amp; gateway</div>
+                  </div>
+                </div>
 
-                  <p className="text-[11px] text-slate-500 leading-relaxed">
-                    Under ArtisansKart&apos;s commercial framework, makers receive {makerEarningPercent}% of their agreed base price, subject to the finalized commercial agreement. Checkout totals add {currencySymbol}{packagingFee} protective packaging and {currencySymbol}{shippingFee} shipping (waived on orders over {currencySymbol}{freeShippingThreshold}).
-                  </p>
-                </motion.div>
-              )}
-            </AnimatePresence>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Under ArtisansKart&apos;s commercial framework, makers receive {makerEarningPercent}% of their agreed base price, subject to the finalized commercial agreement. Checkout totals add {currencySymbol}{packagingFee} protective packaging and {currencySymbol}{shippingFee} shipping (waived on orders over {currencySymbol}{freeShippingThreshold}).
+                </p>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -1250,11 +1335,7 @@ export const ProductDetailPage: React.FC = () => {
               >
                 {tab.label}
                 {isTabActive && (
-                  <motion.span
-                    layoutId="pdpTabIndicator"
-                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                    className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-[#C85A32] rounded-full"
-                  />
+                  <span className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-[#C85A32] rounded-full transition-all duration-200" />
                 )}
               </button>
             );
@@ -1285,17 +1366,21 @@ export const ProductDetailPage: React.FC = () => {
               <div className="p-6 rounded-3xl bg-white border border-[#e7e0d8] shadow-xs flex flex-col sm:flex-row items-start sm:items-center gap-5">
                 <div className="w-16 h-16 rounded-full bg-[#C85A32]/10 border border-[#C85A32]/30 overflow-hidden flex items-center justify-center font-black text-xl text-[#C85A32] shrink-0">
                   {publicMaker && !publicMaker.hidePhoto && publicMaker.avatarUrl ? (
-                    <img
+                    <OptimizedImage
                       src={publicMaker.avatarUrl}
                       alt={product.maker}
-                      referrerPolicy="no-referrer"
+                      optimizeWidth={96}
+                      width={64}
+                      height={64}
                       className="w-full h-full object-cover"
                     />
                   ) : publicMaker?.hidePhoto && publicMaker.studioLogoUrl ? (
-                    <img
+                    <OptimizedImage
                       src={publicMaker.studioLogoUrl}
                       alt={publicMaker.studio || product.maker}
-                      referrerPolicy="no-referrer"
+                      optimizeWidth={96}
+                      width={64}
+                      height={64}
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -1517,68 +1602,62 @@ export const ProductDetailPage: React.FC = () => {
       {/* =========================================================
           FULL-SCREEN LIGHTBOX MODAL
       ========================================================= */}
-      <AnimatePresence>
-        {isLightboxOpen && (
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            className="fixed inset-0 bg-black/90 z-[70] flex items-center justify-center p-4 select-none"
+      {isLightboxOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 bg-black/90 z-[70] flex items-center justify-center p-4 select-none"
+          onClick={() => setIsLightboxOpen(false)}
+        >
+          <button
             onClick={() => setIsLightboxOpen(false)}
+            aria-label="Close photo view"
+            className="absolute top-6 right-6 w-11 h-11 rounded-full bg-white/20 hover:bg-white/40 text-white flex items-center justify-center transition cursor-pointer z-30"
           >
-            <button
-              onClick={() => setIsLightboxOpen(false)}
-              aria-label="Close photo view"
-              className="absolute top-6 right-6 w-11 h-11 rounded-full bg-white/20 hover:bg-white/40 text-white flex items-center justify-center transition cursor-pointer z-30"
-            >
-              <X className="w-6 h-6" />
-            </button>
+            <X className="w-6 h-6" />
+          </button>
 
-            {galleryImages.length > 1 && (
-              <>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveImageIndex((prev) => (prev - 1 + galleryImages.length) % galleryImages.length);
-                  }}
-                  className="absolute left-6 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/20 hover:bg-white/40 text-white flex items-center justify-center transition cursor-pointer z-30"
-                >
-                  <ChevronLeft className="w-6 h-6" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveImageIndex((prev) => (prev + 1) % galleryImages.length);
-                  }}
-                  className="absolute right-6 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/20 hover:bg-white/40 text-white flex items-center justify-center transition cursor-pointer z-30"
-                >
-                  <ChevronRight className="w-6 h-6" />
-                </button>
-              </>
-            )}
+          {galleryImages.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveImageIndex((prev) => (prev - 1 + galleryImages.length) % galleryImages.length);
+                }}
+                className="absolute left-6 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/20 hover:bg-white/40 text-white flex items-center justify-center transition cursor-pointer z-30"
+              >
+                <ChevronLeft className="w-6 h-6" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveImageIndex((prev) => (prev + 1) % galleryImages.length);
+                }}
+                className="absolute right-6 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/20 hover:bg-white/40 text-white flex items-center justify-center transition cursor-pointer z-30"
+              >
+                <ChevronRight className="w-6 h-6" />
+              </button>
+            </>
+          )}
 
-            <motion.div
-              initial={{ scale: 0.94, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              transition={{ duration: 0.22, ease: CRAFT_EASE }}
-              className="max-w-4xl max-h-[85vh] flex items-center justify-center"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <img
-                src={galleryImages[activeImageIndex]}
-                alt={product.title}
-                className="max-w-full max-h-[85vh] object-contain rounded-2xl shadow-2xl"
-              />
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          <div
+            className="page-enter max-w-4xl max-h-[85vh] flex items-center justify-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <OptimizedImage
+              src={galleryImages[activeImageIndex]}
+              alt={product.title}
+              priority={true}
+              optimizeWidth={1280}
+              responsiveWidths={[640, 960, 1280]}
+              sizes="90vw"
+              className="max-w-full max-h-[85vh] object-contain rounded-2xl shadow-2xl"
+            />
+          </div>
+        </div>
+      )}
 
       {/* =========================================================
           ADMIN ONLY IMAGE MANAGEMENT MODAL (Supabase Storage)
@@ -1625,24 +1704,26 @@ export const ProductDetailPage: React.FC = () => {
                 </div>
               )}
 
-              <MultiImageUploader
-                images={galleryImages}
-                primaryImage={product.image}
-                onChange={(updatedList, newPrimary) => {
-                  const toSave: Product = {
-                    ...product,
-                    image: newPrimary || updatedList[0] || '',
-                    images: updatedList,
-                  };
-                  updateProduct(toSave);
-                  setActiveImageIndex(0);
-                  showToast(`Updated craft gallery (${updatedList.length} photographs)!`, 'check-circle');
-                }}
-                minImages={1}
-                maxImages={8}
-                label="Craft Photo Gallery"
-                helperText="Upload photos from your device or web URLs. Star the primary image, and use the trash icon or delete button to remove any extra pictures."
-              />
+              <Suspense fallback={<div className="p-6 text-xs text-slate-500">Loading photo studio...</div>}>
+                <MultiImageUploader
+                  images={galleryImages}
+                  primaryImage={product.image}
+                  onChange={(updatedList, newPrimary) => {
+                    const toSave: Product = {
+                      ...product,
+                      image: newPrimary || updatedList[0] || '',
+                      images: updatedList,
+                    };
+                    updateProduct(toSave);
+                    setActiveImageIndex(0);
+                    showToast(`Updated craft gallery (${updatedList.length} photographs)!`, 'check-circle');
+                  }}
+                  minImages={1}
+                  maxImages={8}
+                  label="Craft Photo Gallery"
+                  helperText="Upload photos from your device or web URLs. Star the primary image, and use the trash icon or delete button to remove any extra pictures."
+                />
+              </Suspense>
             </div>
 
             <div className="pt-2 flex justify-end">

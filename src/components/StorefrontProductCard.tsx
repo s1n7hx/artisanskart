@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
-import { AnimatePresence, motion } from 'motion/react';
 import {
   User,
   ShoppingCart,
@@ -19,7 +18,8 @@ import {
 } from 'lucide-react';
 import { Product, getProductSlug, slugify } from '../types';
 import { useApp } from '../context/AppContext';
-import { CRAFT_EASE } from './MotionPrimitives';
+import { OptimizedImage } from './OptimizedImage';
+import { prefetchProductMedia } from '../utils/imageOptimizer';
 
 const FALLBACK_CRAFT_SVG =
   'data:image/svg+xml;utf8,' +
@@ -42,6 +42,7 @@ export const StorefrontProductCard: React.FC<StorefrontProductCardProps> = ({
   const { addToCart, toggleWishlist, isWishlisted, showToast, websiteSettings } = useApp();
 
   const [justAdded, setJustAdded] = useState(false);
+  const [hoveredOnce, setHoveredOnce] = useState(false);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [previewImgIdx, setPreviewImgIdx] = useState(0);
 
@@ -95,37 +96,41 @@ export const StorefrontProductCard: React.FC<StorefrontProductCardProps> = ({
 
   return (
     <>
-      <motion.div
-        whileHover={{ y: -4 }}
-        transition={{ duration: 0.22, ease: CRAFT_EASE }}
+      <div
         onClick={() => navigate(`/product/${productSlug}`)}
-        className="bg-white rounded-2xl overflow-hidden border border-[#e7e0d8] hover:border-[#C85A32]/50 hover:shadow-[0_18px_36px_-16px_rgba(30,41,59,0.16)] transition-shadow duration-200 flex flex-col justify-between group cursor-pointer h-full"
+        onMouseEnter={() => {
+          if (secondaryImage && !hoveredOnce) setHoveredOnce(true);
+          prefetchProductMedia(product);
+        }}
+        onPointerDown={() => prefetchProductMedia(product)}
+        onFocus={() => prefetchProductMedia(product)}
+        className="card-hover bg-white rounded-2xl overflow-hidden border border-[#e7e0d8] hover:border-[#C85A32]/50 flex flex-col justify-between group cursor-pointer h-full"
       >
         <div>
           {/* Product Visual with Secondary Hover Crossfade */}
           <div className="relative aspect-[4/3] overflow-hidden bg-[#FAF9F6]">
-            <img
+            <OptimizedImage
               src={gallery[0]}
+              fallbackSrc={FALLBACK_CRAFT_SVG}
+              optimizeWidth={480}
+              responsiveWidths={[320, 480]}
+              sizes="(max-width: 640px) 92vw, (max-width: 1024px) 45vw, 24vw"
+              width={480}
+              height={360}
               alt={`${product.title} — Handmade ${product.category} by ${displayMaker}`}
-              referrerPolicy="no-referrer"
-              onError={(e) => {
-                (e.currentTarget as HTMLImageElement).src = FALLBACK_CRAFT_SVG;
-              }}
               className={`w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105 ${
-                secondaryImage ? 'group-hover:opacity-0 transition-opacity duration-300' : ''
+                secondaryImage && hoveredOnce ? 'group-hover:opacity-0 transition-opacity duration-300' : ''
               }`}
-              loading="lazy"
             />
-            {secondaryImage && (
-              <img
+            {secondaryImage && hoveredOnce && (
+              <OptimizedImage
                 src={secondaryImage}
+                hideOnError={true}
+                optimizeWidth={480}
+                width={480}
+                height={360}
                 alt={`${product.title} alternate angle`}
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).style.display = 'none';
-                }}
                 className="absolute inset-0 w-full h-full object-cover opacity-0 group-hover:opacity-100 scale-105 group-hover:scale-100 transition-all duration-500 ease-out pointer-events-none"
-                loading="lazy"
               />
             )}
 
@@ -136,23 +141,22 @@ export const StorefrontProductCard: React.FC<StorefrontProductCardProps> = ({
               </span>
             )}
 
-            {/* Top-right Wishlist Heart with Spring Tap */}
-            <motion.button
+            {/* Top-right Wishlist Heart */}
+            <button
               type="button"
-              whileTap={{ scale: 0.78 }}
               onClick={(e) => {
                 e.stopPropagation();
                 toggleWishlist(product.id);
               }}
               aria-label={wishlisted ? `Remove ${product.title} from wishlist` : `Save ${product.title} to wishlist`}
-              className={`absolute top-3 right-3 w-9 h-9 rounded-full flex items-center justify-center transition-colors shadow-sm cursor-pointer z-10 ${
+              className={`btn-press absolute top-3 right-3 w-9 h-9 rounded-full flex items-center justify-center transition-colors shadow-sm cursor-pointer z-10 ${
                 wishlisted
                   ? 'bg-rose-50 text-rose-600 border border-rose-200'
                   : 'bg-white/95 text-slate-600 hover:text-rose-600 border border-[#e7e0d8]'
               }`}
             >
               <Heart className={`w-4 h-4 transition-transform duration-200 ${wishlisted ? 'fill-rose-500 scale-110' : ''}`} />
-            </motion.button>
+            </button>
 
             {/* Quick Preview Hover Action Pill */}
             <button
@@ -171,7 +175,7 @@ export const StorefrontProductCard: React.FC<StorefrontProductCardProps> = ({
 
             {/* Gallery Count Pill */}
             {gallery.length > 1 && (
-              <span className="absolute bottom-2.5 right-2.5 bg-black/65 backdrop-blur-xs text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
+              <span className="absolute bottom-2.5 right-2.5 bg-black/75 text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
                 <Images className="w-3 h-3" /> {gallery.length} photos
               </span>
             )}
@@ -229,11 +233,10 @@ export const StorefrontProductCard: React.FC<StorefrontProductCardProps> = ({
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            <motion.button
+            <button
               type="button"
-              whileTap={{ scale: 0.95 }}
               onClick={handleQuickAdd}
-              className={`px-3 py-2.5 rounded-full text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`btn-press px-3 py-2.5 rounded-full text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
                 justAdded
                   ? 'bg-emerald-600 border border-emerald-600 text-white'
                   : 'border border-[#1E293B] text-[#1E293B] hover:bg-[#1E293B] hover:text-white'
@@ -250,64 +253,51 @@ export const StorefrontProductCard: React.FC<StorefrontProductCardProps> = ({
                   <span>Add to Cart</span>
                 </>
               )}
-            </motion.button>
+            </button>
 
-            <motion.button
+            <button
               type="button"
-              whileTap={{ scale: 0.95 }}
               onClick={(e) => {
                 e.stopPropagation();
                 addToCart(product.id);
                 navigate(`/checkout?product=${productSlug}&qty=1`);
               }}
-              className="px-3 py-2.5 rounded-full bg-[#C85A32] text-white hover:bg-[#b04a25] text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+              className="btn-press px-3 py-2.5 rounded-full bg-[#C85A32] text-white hover:bg-[#b04a25] text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
             >
               <Zap className="w-3.5 h-3.5 fill-current" />
               <span>Order Now</span>
-            </motion.button>
+            </button>
           </div>
         </div>
-      </motion.div>
+      </div>
 
-      {/* Lightweight Interactive Quick Preview Portal */}
-      {typeof document !== 'undefined' &&
+      {/* Lightweight Interactive Quick Preview Portal (mounted only when open) */}
+      {isPreviewOpen &&
+        typeof document !== 'undefined' &&
         createPortal(
-          <AnimatePresence>
-            {isPreviewOpen && (
-              <motion.div
-                key={`preview-backdrop-${product.id}`}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.2 }}
-                onClick={() => setIsPreviewOpen(false)}
-                className="fixed inset-0 bg-black/55 backdrop-blur-xs z-[75] flex items-center justify-center p-4"
-              >
-                <motion.div
-                  role="dialog"
-                  aria-modal="true"
-                  aria-label={`Quick view: ${product.title}`}
-                  initial={{ opacity: 0, scale: 0.94, y: 14 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.95, y: 10 }}
-                  transition={{ duration: 0.24, ease: CRAFT_EASE }}
-                  onClick={(e) => e.stopPropagation()}
-                  className="bg-white rounded-3xl max-w-3xl w-full overflow-hidden shadow-2xl border border-[#e7e0d8] grid grid-cols-1 md:grid-cols-2 max-h-[90vh]"
-                >
-                  {/* Gallery Preview Side */}
-                  <div className="relative bg-[#FAF9F6] aspect-square md:aspect-auto md:min-h-[380px] flex items-center justify-center overflow-hidden">
-                    <AnimatePresence mode="wait">
-                      <motion.img
-                        key={gallery[previewImgIdx]}
-                        src={gallery[previewImgIdx]}
-                        alt={product.title}
-                        initial={{ opacity: 0.4, scale: 1.02 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0.4 }}
-                        transition={{ duration: 0.22 }}
-                        className="w-full h-full object-cover"
-                      />
-                    </AnimatePresence>
+          <div
+            onClick={() => setIsPreviewOpen(false)}
+            className="fixed inset-0 bg-black/55 z-[75] flex items-center justify-center p-4"
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Quick view: ${product.title}`}
+              onClick={(e) => e.stopPropagation()}
+              className="page-enter bg-white rounded-3xl max-w-3xl w-full overflow-hidden shadow-2xl border border-[#e7e0d8] grid grid-cols-1 md:grid-cols-2 max-h-[90vh]"
+            >
+                {/* Gallery Preview Side */}
+                <div className="relative bg-[#FAF9F6] aspect-square md:aspect-auto md:min-h-[380px] flex items-center justify-center overflow-hidden">
+                  <OptimizedImage
+                    key={gallery[previewImgIdx]}
+                    src={gallery[previewImgIdx]}
+                    alt={product.title}
+                    priority={true}
+                    optimizeWidth={640}
+                    responsiveWidths={[480, 640, 800]}
+                    sizes="(max-width: 768px) 92vw, 400px"
+                    className="w-full h-full object-cover"
+                  />
 
                     {gallery.length > 1 && (
                       <>
@@ -408,11 +398,10 @@ export const StorefrontProductCard: React.FC<StorefrontProductCardProps> = ({
 
                     <div className="space-y-2.5 pt-2 border-t border-[#f0eae1]">
                       <div className="grid grid-cols-2 gap-2.5">
-                        <motion.button
+                        <button
                           type="button"
-                          whileTap={{ scale: 0.96 }}
                           onClick={handleQuickAdd}
-                          className={`py-3 px-4 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                          className={`btn-press py-3 px-4 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
                             justAdded
                               ? 'bg-emerald-600 text-white border border-emerald-600'
                               : 'border-2 border-[#1E293B] text-[#1E293B] hover:bg-[#1E293B] hover:text-white'
@@ -420,11 +409,10 @@ export const StorefrontProductCard: React.FC<StorefrontProductCardProps> = ({
                         >
                           {justAdded ? <Check className="w-4 h-4" /> : <ShoppingCart className="w-4 h-4" />}
                           <span>{justAdded ? 'Added' : 'Add to Cart'}</span>
-                        </motion.button>
+                        </button>
 
-                        <motion.button
+                        <button
                           type="button"
-                          whileTap={{ scale: 0.96 }}
                           onClick={() => {
                             addToCart(product.id);
                             setIsPreviewOpen(false);
@@ -434,7 +422,7 @@ export const StorefrontProductCard: React.FC<StorefrontProductCardProps> = ({
                         >
                           <Zap className="w-4 h-4 fill-current" />
                           <span>Order Now</span>
-                        </motion.button>
+                        </button>
                       </div>
 
                       <button
@@ -451,10 +439,8 @@ export const StorefrontProductCard: React.FC<StorefrontProductCardProps> = ({
                       </button>
                     </div>
                   </div>
-                </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>,
+                </div>
+              </div>,
           document.body
         )}
     </>

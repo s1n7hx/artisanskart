@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import { ArrowRight, HelpCircle, ChevronDown } from 'lucide-react';
 import { HOW_IT_WORKS } from '../data';
 import { useApp } from '../context/AppContext';
@@ -152,7 +152,7 @@ export const HowItWorksPage: React.FC = () => {
                 </button>
                 <AnimatePresence initial={false}>
                   {isOpen && (
-                    <motion.div
+                    <m.div
                       initial={{ opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: 'auto' }}
                       exit={{ opacity: 0, height: 0 }}
@@ -162,7 +162,7 @@ export const HowItWorksPage: React.FC = () => {
                       <p className="text-slate-600 text-sm px-6 pb-6 pl-14 leading-relaxed whitespace-pre-line">
                         {faq.a}
                       </p>
-                    </motion.div>
+                    </m.div>
                   )}
                 </AnimatePresence>
               </div>

@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Mail, PhoneCall, ShieldCheck, ArrowUpRight, Sparkles } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { getOptimizedImageUrl } from '../utils/imageOptimizer';
 
 export const Footer: React.FC = () => {
   const navigate = useNavigate();
@@ -61,7 +62,15 @@ export const Footer: React.FC = () => {
         <div className="lg:col-span-2 space-y-4">
           <Link to="/" className="inline-flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-full overflow-hidden bg-white border border-slate-700 flex items-center justify-center shrink-0">
-              <img src={brandLogo} alt={brandName} className="w-full h-full object-cover" />
+              <img
+                src={getOptimizedImageUrl(brandLogo, 96)}
+                alt={brandName}
+                width={36}
+                height={36}
+                loading="lazy"
+                decoding="async"
+                className="w-full h-full object-cover"
+              />
             </div>
             <span className="text-xl font-black text-white tracking-tight">
               {brandName}

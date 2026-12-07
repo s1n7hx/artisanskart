@@ -75,15 +75,20 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="preconnect" href="https://xhzphnfzuutduztukiln.supabase.co" crossorigin />
+    <link rel="preconnect" href="https://images.pexels.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700;800;900&display=swap"
-      rel="stylesheet"
+      rel="preload"
+      as="style"
+      href="https://fonts.googleapis.com/css2?family=Kanit:wght@400;500;700;900&display=swap"
+      onload="this.onload=null;this.rel='stylesheet'"
     />
-    <link rel="icon" type="image/png" href="/assets/aistudio/Elegant_Copper_Ribbon_Monogram_A_be868c52.png" />
-    <!-- Google Identity Services (GSI) Client -->
-    <script src="https://accounts.google.com/gsi/client" async defer></script>
-    <!-- Razorpay Standard Checkout Script -->
-    <script src="https://checkout.razorpay.com/v1/checkout.js" async defer></script>
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Kanit:wght@400;500;700;900&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
+    <link rel="icon" type="image/png" href="/assets/aistudio/favicon-64.png" />
   </head>
   <body class="bg-[#FAF9F6] text-[#1E293B] antialiased overflow-x-clip">
     <div id="root"></div>
