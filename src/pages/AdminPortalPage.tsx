@@ -205,20 +205,25 @@ export const AdminPortalPage: React.FC = () => {
             100
         ) / 100;
 
-  const totalRevenue = useMemo(
+  const paidOrders = useMemo(
     () =>
-      orders
-        .filter((o) => o.status !== 'cancelled' && o.status !== 'payment_failed')
-        .reduce((sum, o) => sum + Number(o.amount || 0), 0),
+      orders.filter(
+        (o) =>
+          String(o.paymentStatus || '').toLowerCase() === 'paid' &&
+          o.status !== 'cancelled' &&
+          o.status !== 'payment_failed'
+      ),
     [orders]
   );
 
+  const totalRevenue = useMemo(
+    () => paidOrders.reduce((sum, o) => sum + Number(o.amount || 0), 0),
+    [paidOrders]
+  );
+
   const makerSharePaid = useMemo(
-    () =>
-      orders
-        .filter((o) => o.status !== 'cancelled' && o.status !== 'payment_failed')
-        .reduce((sum, o) => sum + getOrderMakerShare(o), 0),
-    [orders, makerEarningPercent]
+    () => paidOrders.reduce((sum, o) => sum + getOrderMakerShare(o), 0),
+    [paidOrders, makerEarningPercent]
   );
 
   const hasActiveAdminAccess =

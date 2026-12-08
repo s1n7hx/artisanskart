@@ -700,29 +700,71 @@ export function mapSupabaseOrderRowToOrder(d: any): Order {
       ? Number(meta.makerShareAmount)
       : Math.round((Number(meta.itemsTotal ?? itemsSubtotal) * (makerEarningPercent / 100)) * 100) / 100;
 
-  const paymentStatus = (d?.payment_status ||
-    meta.paymentStatus ||
-    (meta.paymentGatewayPaymentId
-      ? 'paid'
-      : d?.status === 'cancelled'
-      ? 'failed'
-      : ['accepted', 'processing', 'in_production', 'quality_check', 'ready_to_pack', 'packed', 'ready_to_ship', 'shipped', 'shipment_booked', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered', 'completed', 'ready'].includes(
-          String(d?.status || '').toLowerCase()
-        )
-      ? 'paid'
-      : 'pending')) as PaymentStatus;
+  const rawDbPay = String(d?.payment_status || '').toLowerCase();
+  const rawMetaPay = String(meta.paymentStatus || '').toLowerCase();
+  const rawDbStatus = String(d?.status || '').toLowerCase();
+  const rawMetaLifecycle = String(meta.lifecycleStatus || '').toLowerCase();
+  const hasExplicitPaidTimestamp = Boolean(d?.paid_at || meta.paidAt || meta.paymentVerifiedAt);
+  const isAdvancedFulfillmentStatus = [
+    'accepted',
+    'processing',
+    'in_production',
+    'quality_check',
+    'ready_to_pack',
+    'packed',
+    'ready_to_ship',
+    'shipped',
+    'shipment_booked',
+    'picked_up',
+    'in_transit',
+    'out_for_delivery',
+    'delivered',
+    'completed',
+    'ready',
+  ].includes(rawDbStatus);
 
-  let lifecycleStatus = (meta.lifecycleStatus ||
-    (d?.status === 'pending'
-      ? paymentStatus === 'paid'
+  let paymentStatus: PaymentStatus = 'pending';
+  if (rawDbPay === 'paid' || rawDbPay === 'refunded') {
+    paymentStatus = rawDbPay as PaymentStatus;
+  } else if (rawDbPay === 'failed' && rawMetaPay !== 'paid') {
+    paymentStatus = 'failed';
+  } else if (rawMetaPay === 'paid' || rawMetaPay === 'refunded' || rawMetaPay === 'failed') {
+    paymentStatus = rawMetaPay as PaymentStatus;
+  } else if (hasExplicitPaidTimestamp || isAdvancedFulfillmentStatus) {
+    paymentStatus = 'paid';
+  } else if (rawDbStatus === 'cancelled') {
+    paymentStatus = 'failed';
+  } else {
+    paymentStatus = 'pending';
+  }
+
+  const isPaidOrRefunded = paymentStatus === 'paid' || paymentStatus === 'refunded';
+
+  const resolvedMetaLifecycle =
+    rawMetaLifecycle && !(rawMetaLifecycle === 'awaiting_maker_acceptance' && !isPaidOrRefunded)
+      ? rawMetaLifecycle
+      : '';
+  const resolvedDbLifecycle =
+    rawDbStatus === 'pending'
+      ? isPaidOrRefunded
         ? 'confirmed'
         : 'pending_payment'
-      : d?.status === 'completed'
+      : rawDbStatus === 'completed'
       ? 'delivered'
-      : d?.status) ||
-    (paymentStatus === 'paid' ? 'confirmed' : 'pending_payment')) as OrderStatus;
+      : rawDbStatus === 'awaiting_maker_acceptance' && !isPaidOrRefunded
+      ? 'pending_payment'
+      : rawDbStatus;
 
-  if (lifecycleStatus === 'order_placed' && paymentStatus !== 'paid') {
+  let lifecycleStatus = (resolvedMetaLifecycle ||
+    resolvedDbLifecycle ||
+    (isPaidOrRefunded ? 'confirmed' : 'pending_payment')) as OrderStatus;
+
+  if (
+    !isPaidOrRefunded &&
+    !['pending_payment', 'cancelled', 'payment_failed', 'maker_rejected', 'acceptance_timed_out'].includes(
+      String(lifecycleStatus).toLowerCase()
+    )
+  ) {
     lifecycleStatus = 'pending_payment';
   }
 
@@ -765,7 +807,7 @@ export function mapSupabaseOrderRowToOrder(d: any): Order {
     parcelWeightKg: d?.parcel_weight_kg || meta.parcelWeightKg || undefined,
     parcelDimensions: d?.parcel_dimensions || meta.parcelDimensions || undefined,
     statusHistory: Array.isArray(meta.statusHistory) ? meta.statusHistory : [],
-    makerId: paymentStatus === 'paid' ? d?.assigned_maker_id || d?.maker_id || items[0]?.makerId || undefined : d?.assigned_maker_id || undefined,
+    makerId: isPaidOrRefunded ? d?.assigned_maker_id || d?.maker_id || items[0]?.makerId || undefined : undefined,
     makerName: meta.makerName || items[0]?.makerName || 'Independent Artisan',
     createdAt: d?.created_at,
     updatedAt: d?.updated_at,
@@ -835,7 +877,7 @@ export async function createOrderRecord(orderData: Partial<Order>): Promise<Orde
     courierName: orderData.courierName || 'NimbusPost Express Partner',
     createdAt: new Date().toISOString(),
     items: orderData.items || [],
-    makerId: orderData.makerId || orderData.items?.[0]?.makerId,
+    makerId: undefined,
     makerName: orderData.makerName || orderData.items?.[0]?.makerName || 'Artisan Creator',
     pickupPincode: orderData.pickupPincode || '110016',
     acceptanceDeadline: acceptanceDeadlineDate.toISOString(),
@@ -844,7 +886,7 @@ export async function createOrderRecord(orderData: Partial<Order>): Promise<Orde
         id: `init_${Date.now()}`,
         orderId: Date.now(),
         fromStatus: undefined,
-        toStatus: 'order_placed' as OrderStatus,
+        toStatus: 'pending_payment' as OrderStatus,
         actorName: orderData.customerName || 'Customer',
         actorRole: 'customer',
         note: 'Order initialized awaiting payment verification',

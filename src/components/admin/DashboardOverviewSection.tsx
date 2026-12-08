@@ -250,16 +250,31 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
             <p className="text-xs text-slate-500 py-6 text-center">No recent orders recorded yet.</p>
           ) : (
             <div className="space-y-2.5">
-              {data.recentOrders.map((ord: any) => (
+              {data.recentOrders.map((ord: any) => {
+                const payStatus = String(ord.payment_status ?? ord.paymentStatus ?? 'pending').toLowerCase();
+                return (
                 <div
                   key={ord.id || ord.order_number}
                   className="p-3.5 rounded-2xl bg-[#FAF9F6] border border-[#e7e0d8] flex items-center justify-between gap-3 text-xs"
                 >
                   <div className="min-w-0">
-                    <p className="font-mono font-bold text-slate-500 text-[11px]">
-                      {ord.order_number || ord.orderNumber || ord.id}
-                    </p>
-                    <p className="font-bold text-[#1E293B] truncate">
+                    <div className="flex items-center gap-2">
+                      <p className="font-mono font-bold text-slate-500 text-[11px]">
+                        {ord.order_number || ord.orderNumber || ord.id}
+                      </p>
+                      <span
+                        className={`text-[9px] font-extrabold px-2 py-0.5 rounded-full uppercase border ${
+                          payStatus === 'paid'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : payStatus === 'failed'
+                            ? 'bg-red-50 text-red-700 border-red-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                        }`}
+                      >
+                        {payStatus === 'paid' ? 'PAID' : payStatus === 'failed' ? 'FAILED' : 'PENDING'}
+                      </span>
+                    </div>
+                    <p className="font-bold text-[#1E293B] truncate mt-0.5">
                       {ord.customer_name || ord.customerName || 'Customer'} · {ord.city || ''}
                     </p>
                   </div>
@@ -268,11 +283,12 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
                       {currencySymbol}{Math.round(Number(ord.total_amount ?? ord.amount ?? 0))}
                     </p>
                     <span className="text-[10px] font-bold uppercase text-slate-500">
-                      {String(ord.status || 'order_placed').replace(/_/g, ' ')}
+                      {String(ord.status || 'pending_payment').replace(/_/g, ' ')}
                     </span>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

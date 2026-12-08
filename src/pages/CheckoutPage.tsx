@@ -132,6 +132,7 @@ export const CheckoutPage: React.FC = () => {
   const [isProcessing, setIsProcessing] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
   const submitLockRef = useRef(false);
+  const pendingOrderNumberRef = useRef<string>('');
   const [orderComplete, setOrderComplete] = useState(false);
   const [completedOrderNumber, setCompletedOrderNumber] = useState('');
   const [completedTrackingAwb, setCompletedTrackingAwb] = useState('');
@@ -347,6 +348,11 @@ export const CheckoutPage: React.FC = () => {
 
   // Pricing calculations synchronized with Website Settings
   const itemsSubtotal = checkoutItems.reduce((sum, item) => sum + item.subtotal, 0);
+  const checkoutCartSignature = checkoutItems.map((ci) => `${ci.id}:${ci.qty}`).join('|');
+
+  useEffect(() => {
+    pendingOrderNumberRef.current = '';
+  }, [checkoutCartSignature, appliedCoupon]);
 
   const [shippingFee, setShippingFee] = useState(0);
   const currencySymbol = websiteSettings?.currencySymbol || '₹';
@@ -490,6 +496,7 @@ export const CheckoutPage: React.FC = () => {
       // Single fast server call computes pricing, creates Razorpay order, persists PENDING_PAYMENT record, and opens Checkout
       await initiateRazorpayPayment({
         amount: grandTotal,
+        orderNumber: pendingOrderNumberRef.current || undefined,
         customerName: fullName.trim(),
         customerEmail: email.trim() || 'customer@artisanskart.in',
         customerPhone: phone.trim() || '9999999999',
@@ -503,6 +510,9 @@ export const CheckoutPage: React.FC = () => {
         userRole: userRole,
         description: `ArtisansKart Order for ${checkoutItems.reduce((s, c) => s + c.qty, 0)} handcrafted creations`,
         onOrderInitialized: (pendingOrder, orderNum) => {
+          if (orderNum) {
+            pendingOrderNumberRef.current = orderNum;
+          }
           if (pendingOrder && orderNum) {
             const existingLocal = getStoredOrders();
             saveStoredOrders([
@@ -512,6 +522,7 @@ export const CheckoutPage: React.FC = () => {
           }
         },
         onSuccess: async (payRes) => {
+          pendingOrderNumberRef.current = '';
           const finalOrderNumber = payRes.orderNumber || payRes.order?.orderNumber || '';
           const confirmedRecord = payRes.order || {
             orderNumber: finalOrderNumber,
@@ -541,10 +552,11 @@ export const CheckoutPage: React.FC = () => {
         onFailure: (err, orderNum) => {
           submitLockRef.current = false;
           setIsProcessing(false);
-          const msg = err?.description || err?.message || 'Payment was unsuccessful or cancelled.';
+          const msg = err?.description || err?.message || 'Payment failed or was not completed. You can retry payment.';
           setCheckoutError(msg);
           showToast(msg, 'alert-circle');
           if (orderNum) {
+            pendingOrderNumberRef.current = orderNum;
             const existingLocal = getStoredOrders();
             saveStoredOrders(
               existingLocal.map((o) =>
@@ -553,10 +565,15 @@ export const CheckoutPage: React.FC = () => {
             );
           }
         },
-        onDismiss: () => {
+        onDismiss: (orderNum) => {
+          if (orderNum) {
+            pendingOrderNumberRef.current = orderNum;
+          }
           submitLockRef.current = false;
           setIsProcessing(false);
-          showToast('Payment cancelled. Your order remains awaiting payment.', 'info');
+          const msg = 'Payment not completed. You can retry payment.';
+          setCheckoutError(msg);
+          showToast(msg, 'info');
         },
       });
     } catch (err: any) {

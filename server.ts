@@ -1356,36 +1356,53 @@ function hydrateOrderFromDbRow(d: any): any {
         })
       : metaItemDetails;
 
-  const resolvedPayStatus = String(
-    d.payment_status ||
-      meta.paymentStatus ||
-      (meta.paymentGatewayPaymentId
-        ? 'paid'
-        : d.status === 'cancelled'
-        ? 'failed'
-        : isPostConfirmationOrderStatus(d.status)
-        ? 'paid'
-        : 'pending')
-  )
-    .trim()
-    .toLowerCase();
+  const sqlPayStatus = String(d.payment_status || '').trim().toLowerCase();
+  const metaPayStatus = String(meta.paymentStatus || '').trim().toLowerCase();
+  const hasVerifiedPaymentProof = Boolean(
+    d.paid_at ||
+      meta.paidAt ||
+      meta.paymentVerifiedAt ||
+      d.payment_verified_at
+  );
+
+  let resolvedPayStatus = 'pending';
+  if (metaPayStatus === 'refunded' || sqlPayStatus === 'refunded') {
+    resolvedPayStatus = 'refunded';
+  } else if (
+    metaPayStatus === 'paid' ||
+    sqlPayStatus === 'paid' ||
+    (hasVerifiedPaymentProof && (d.payment_gateway_payment_id || meta.paymentGatewayPaymentId)) ||
+    (!metaPayStatus && !sqlPayStatus && isPostConfirmationOrderStatus(d.status))
+  ) {
+    resolvedPayStatus = 'paid';
+  } else if (metaPayStatus === 'failed' || sqlPayStatus === 'failed') {
+    resolvedPayStatus = 'failed';
+  } else if (metaPayStatus === 'cod' || sqlPayStatus === 'cod') {
+    resolvedPayStatus = 'cod';
+  } else {
+    resolvedPayStatus = 'pending';
+  }
 
   let lifecycleStatus = String(
     meta.lifecycleStatus ||
-      d.lifecycle_status ||
-      (d.status === 'pending'
+      (d.lifecycle_status && d.lifecycle_status !== 'awaiting_maker_acceptance' ? d.lifecycle_status : '') ||
+      (d.status === 'pending' || d.status === 'new' || d.status === 'pending_payment'
         ? resolvedPayStatus === 'paid'
           ? 'confirmed'
           : 'pending_payment'
         : d.status === 'completed'
         ? 'delivered'
         : d.status) ||
-      'pending_payment'
+      (resolvedPayStatus === 'paid' ? 'confirmed' : 'pending_payment')
   )
     .trim()
     .toLowerCase();
 
-  if (lifecycleStatus === 'order_placed' && resolvedPayStatus !== 'paid') {
+  if (
+    resolvedPayStatus !== 'paid' &&
+    resolvedPayStatus !== 'refunded' &&
+    !['cancelled', 'maker_rejected', 'acceptance_timed_out'].includes(lifecycleStatus)
+  ) {
     lifecycleStatus = 'pending_payment';
   }
 
@@ -1429,7 +1446,10 @@ function hydrateOrderFromDbRow(d: any): any {
     intendedMakerId: meta.intendedMakerId || items[0]?.makerId || undefined,
     intendedMakerName: meta.intendedMakerName || meta.makerName || items[0]?.makerName || undefined,
     processedWebhookEvents: Array.isArray(meta.processedWebhookEvents) ? meta.processedWebhookEvents : [],
-    makerId: resolvedPayStatus === 'paid' ? d.assigned_maker_id || items[0]?.makerId || undefined : d.assigned_maker_id || undefined,
+    makerId:
+      resolvedPayStatus === 'paid' || resolvedPayStatus === 'refunded'
+        ? d.assigned_maker_id || d.maker_id || items[0]?.makerId || undefined
+        : undefined,
     makerName: meta.makerName || items[0]?.makerName || 'Independent Artisan',
     createdAt: d.created_at,
     updatedAt: d.updated_at,
@@ -1624,7 +1644,13 @@ export async function persistOrderRecord(
     );
   }
 
-  const normalizedPayStatus = String(mergedInput.paymentStatus || 'pending').trim().toLowerCase();
+  const rawNormalizedPay = String(mergedInput.paymentStatus || 'pending').trim().toLowerCase();
+  const normalizedPayStatus =
+    rawNormalizedPay === 'created'
+      ? 'pending'
+      : ['pending', 'paid', 'failed', 'refunded', 'cod'].includes(rawNormalizedPay)
+      ? rawNormalizedPay
+      : 'pending';
   const isPaidOrder = normalizedPayStatus === 'paid';
   const isRefundedOrder = normalizedPayStatus === 'refunded';
 
@@ -1660,11 +1686,14 @@ export async function persistOrderRecord(
     ? breakdown.makerShareAmount
     : roundCurrency(breakdown.itemsTotal * (breakdown.makerEarningPercent / 100));
 
-  const lifecycleStatus = String(
+  let lifecycleStatus = String(
     mergedInput.status || (isPaidOrder ? 'confirmed' : 'pending_payment')
   )
     .trim()
     .toLowerCase();
+  if (!isPaidOrder && !isRefundedOrder && !['cancelled', 'maker_rejected', 'acceptance_timed_out'].includes(lifecycleStatus)) {
+    lifecycleStatus = 'pending_payment';
+  }
   const dbStatus = mapLifecycleStatusToDbEnum(lifecycleStatus);
 
   const rawAddress = { ...(mergedInput.shippingAddress || {}) };
@@ -1672,6 +1701,8 @@ export async function persistOrderRecord(
 
   const nowIso = new Date().toISOString();
   const createdAtIso = mergedInput.createdAt || nowIso;
+  const resolvedPaidAt = isPaidOrder ? mergedInput.paidAt || baseOrder.paidAt || nowIso : null;
+  const resolvedVerifiedAt = isPaidOrder ? mergedInput.paymentVerifiedAt || baseOrder.paymentVerifiedAt || nowIso : null;
 
   const orderMeta = {
     lifecycleStatus,
@@ -1679,8 +1710,8 @@ export async function persistOrderRecord(
     paymentMethod: mergedInput.paymentMethod || 'razorpay',
     paymentGatewayOrderId: mergedInput.paymentGatewayOrderId || null,
     paymentGatewayPaymentId: mergedInput.paymentGatewayPaymentId || null,
-    paidAt: isPaidOrder ? mergedInput.paidAt || baseOrder.paidAt || nowIso : mergedInput.paidAt || null,
-    paymentVerifiedAt: isPaidOrder ? mergedInput.paymentVerifiedAt || baseOrder.paymentVerifiedAt || nowIso : null,
+    paidAt: resolvedPaidAt,
+    paymentVerifiedAt: resolvedVerifiedAt,
     trackingAwb: mergedInput.trackingAwb || `NP-${Math.floor(100000 + Math.random() * 900000)}`,
     courierName: mergedInput.courierName || 'NimbusPost Express Partner',
     itemsTotal: breakdown.itemsTotal,
@@ -1721,16 +1752,61 @@ export async function persistOrderRecord(
     total_amount: cleanTotalAmount,
     maker_share_amount: computedMakerShare,
     status: dbStatus,
+    lifecycle_status: lifecycleStatus,
+    payment_status: normalizedPayStatus,
+    payment_method: mergedInput.paymentMethod || 'razorpay',
+    payment_gateway_order_id: mergedInput.paymentGatewayOrderId || null,
+    payment_gateway_payment_id: mergedInput.paymentGatewayPaymentId || null,
+    paid_at: resolvedPaidAt,
+    payment_verified_at: resolvedVerifiedAt,
     assigned_maker_id: resolvedAssignedMakerId,
     created_at: createdAtIso,
     updated_at: nowIso,
   };
 
-  const { data: dbOrder, error: orderErr } = await adminDb
+  let { data: dbOrder, error: orderErr } = await adminDb
     .from('orders')
     .upsert(orderRowPayload, { onConflict: 'order_number' })
     .select()
     .maybeSingle();
+
+  // Compatibility fallback if live DB lacks newer optional columns or still enforces legacy orders_status_check
+  if (orderErr) {
+    const errMsgLower = String(orderErr.message || '').toLowerCase();
+    const retryPayload: Record<string, any> = { ...orderRowPayload };
+    let shouldRetry = false;
+
+    if (errMsgLower.includes('orders_status_check') && retryPayload.status === 'pending') {
+      retryPayload.status = 'new';
+      shouldRetry = true;
+    }
+
+    const optionalCols = [
+      'lifecycle_status',
+      'payment_status',
+      'payment_method',
+      'payment_gateway_order_id',
+      'payment_gateway_payment_id',
+      'paid_at',
+      'payment_verified_at',
+    ];
+    for (const col of optionalCols) {
+      if (errMsgLower.includes(col)) {
+        delete retryPayload[col];
+        shouldRetry = true;
+      }
+    }
+
+    if (shouldRetry) {
+      const retryRes = await adminDb
+        .from('orders')
+        .upsert(retryPayload, { onConflict: 'order_number' })
+        .select()
+        .maybeSingle();
+      dbOrder = retryRes.data;
+      orderErr = retryRes.error;
+    }
+  }
 
   if (orderErr || !dbOrder) {
     console.error('❌ [Supabase orders Table Error]:', orderErr?.message || 'No row returned');
@@ -1801,6 +1877,26 @@ export async function persistOrderRecord(
   );
 
   return hydratedSaved;
+}
+
+async function persistOrderStateWithDevFallback(
+  orderObj: any,
+  options?: { skipOrderItemsWrite?: boolean }
+): Promise<any> {
+  if (hasServiceRoleKey || process.env.NODE_ENV === 'production') {
+    return await persistOrderRecord(orderObj, options);
+  }
+  const orderNumber = String(orderObj.orderNumber || '').trim();
+  const saved = { ...orderObj };
+  const idx = SERVER_ORDERS.findIndex(
+    (o) =>
+      (orderNumber && String(o.orderNumber || '').toLowerCase() === orderNumber.toLowerCase()) ||
+      (saved.id && String(o.id) === String(saved.id))
+  );
+  if (idx >= 0) SERVER_ORDERS[idx] = saved;
+  else SERVER_ORDERS.unshift(saved);
+  saveOrdersToDisk(SERVER_ORDERS);
+  return saved;
 }
 
 export async function getAllOrdersFromAllStores(): Promise<any[]> {
@@ -2268,10 +2364,39 @@ app.post('/api/payment/create-order', async (req: Request, res: Response) => {
         const shouldPersistOrder = Boolean(existingStoredOrder || body.shippingAddress || body.customerName || body.customerPhone);
 
         if (shouldPersistOrder) {
-          const baseStatus =
-            existingStoredOrder?.status && existingStoredOrder.status !== 'order_placed'
-              ? existingStoredOrder.status
-              : 'pending_payment';
+          const baseStatus = 'pending_payment';
+          const nowIso = new Date().toISOString();
+          const retryNote = existingStoredOrder
+            ? `Payment re-initiated via Razorpay (${data.id}) while awaiting verification`
+            : `Order created (${targetOrderNumber}) awaiting Razorpay payment (${data.id})`;
+
+          const nextStatusHistory =
+            Array.isArray(existingStoredOrder?.statusHistory) && existingStoredOrder.statusHistory.length > 0
+              ? [
+                  ...existingStoredOrder.statusHistory,
+                  {
+                    id: `retry_${Date.now()}`,
+                    orderId: existingStoredOrder.id || targetOrderNumber,
+                    fromStatus: existingStoredOrder.status || 'pending_payment',
+                    toStatus: 'pending_payment',
+                    actorName: String(body.customerName || cleanAddr.fullName || 'Customer').trim(),
+                    actorRole: 'customer',
+                    note: retryNote,
+                    createdAt: nowIso,
+                  },
+                ]
+              : [
+                  {
+                    id: `init_${Date.now()}`,
+                    orderId: targetOrderNumber,
+                    fromStatus: undefined,
+                    toStatus: 'pending_payment',
+                    actorName: String(body.customerName || cleanAddr.fullName || 'Customer').trim(),
+                    actorRole: 'customer',
+                    note: retryNote,
+                    createdAt: nowIso,
+                  },
+                ];
 
           const orderPayload = {
             ...(existingStoredOrder || {}),
@@ -2294,41 +2419,26 @@ app.post('/api/payment/create-order', async (req: Request, res: Response) => {
             makerShares: resolvedBreakdown.makerShares,
             intendedMakerId: resolvedBreakdown.primaryMakerId || existingStoredOrder?.intendedMakerId || null,
             intendedMakerName: resolvedBreakdown.primaryMakerName || existingStoredOrder?.intendedMakerName || 'Independent Artisan',
+            makerId: null,
             pickupPincode: String(body.pickupPincode || existingStoredOrder?.pickupPincode || '110016').trim(),
             courierName: String(body.courierName || existingStoredOrder?.courierName || 'NimbusPost Express Partner').trim(),
             trackingAwb: existingStoredOrder?.trackingAwb || `NP-${Math.floor(100000 + Math.random() * 900000)}`,
             paymentGatewayOrderId: data.id,
             paymentGatewayPaymentId: null,
-            paymentStatus: 'created',
+            paidAt: null,
+            paymentVerifiedAt: null,
+            paymentStatus: 'pending',
             paymentMethod: 'razorpay',
             status: baseStatus,
-            updatedAt: new Date().toISOString(),
-            statusHistory:
-              Array.isArray(existingStoredOrder?.statusHistory) && existingStoredOrder.statusHistory.length > 0
-                ? existingStoredOrder.statusHistory
-                : [
-                    {
-                      id: `init_${Date.now()}`,
-                      orderId: targetOrderNumber,
-                      fromStatus: undefined,
-                      toStatus: 'pending_payment',
-                      actorName: String(body.customerName || cleanAddr.fullName || 'Customer').trim(),
-                      actorRole: 'customer',
-                      note: `Order created (${targetOrderNumber}) awaiting Razorpay payment`,
-                      createdAt: new Date().toISOString(),
-                    },
-                  ],
+            updatedAt: nowIso,
+            statusHistory: nextStatusHistory,
           };
 
           if (hasServiceRoleKey) {
-            try {
-              savedOrder = await persistOrderRecord(orderPayload, {
-                skipExistingDbLookup: !existingStoredOrder,
-                preResolvedBreakdown: resolvedBreakdown,
-              });
-            } catch (e: any) {
-              console.warn('[create-order] Persist pending order notice:', e.message);
-            }
+            savedOrder = await persistOrderRecord(orderPayload, {
+              skipExistingDbLookup: !existingStoredOrder,
+              preResolvedBreakdown: resolvedBreakdown,
+            });
           } else {
             savedOrder = orderPayload;
             const idx = SERVER_ORDERS.findIndex((o) => String(o.orderNumber || '').toLowerCase() === targetOrderNumber.toLowerCase());
@@ -2695,51 +2805,44 @@ app.post('/api/payment/verify', async (req: Request, res: Response) => {
       if (rzpOrderRes && rzpOrderRes.ok) {
         rzpOrderData = await rzpOrderRes.json().catch(() => null);
       }
-      if (rzpPayRes) {
-        rzpPayHttpStatus = rzpPayRes.status;
-        if (rzpPayRes.ok) {
-          rzpPaymentData = await rzpPayRes.json().catch(() => null);
-        } else if (rzpPayHttpStatus >= 400 && rzpPayHttpStatus < 500) {
-          return {
-            status: 400,
-            body: {
-              verified: false,
-              error: 'Payment record could not be confirmed with Razorpay gateway.',
-            },
-          };
-        }
+      if (!rzpPayRes) {
+        return {
+          status: 502,
+          body: {
+            verified: false,
+            error: 'Could not reach Razorpay gateway to confirm payment status. Please try again.',
+          },
+        };
+      }
+      rzpPayHttpStatus = rzpPayRes.status;
+      if (rzpPayRes.ok) {
+        rzpPaymentData = await rzpPayRes.json().catch(() => null);
+      } else if (rzpPayHttpStatus >= 400 && rzpPayHttpStatus < 500) {
+        return {
+          status: 400,
+          body: {
+            verified: false,
+            error: 'Payment record could not be confirmed with Razorpay gateway.',
+          },
+        };
+      } else {
+        return {
+          status: 502,
+          body: {
+            verified: false,
+            error: 'Razorpay payment verification service temporarily unavailable.',
+          },
+        };
       }
 
-      if (rzpPaymentData) {
-        const payStatus = String(rzpPaymentData.status || '').toLowerCase();
-        const payCurrency = String(rzpPaymentData.currency || 'INR').toUpperCase();
-        if (rzpPaymentData.order_id && rzpPaymentData.order_id !== cleanRzpOrderId) {
-          return {
-            status: 400,
-            body: {
-              verified: false,
-              error: 'Payment does not belong to the specified Razorpay order.',
-            },
-          };
-        }
-        if (payCurrency !== 'INR') {
-          return {
-            status: 400,
-            body: {
-              verified: false,
-              error: `Unexpected payment currency "${payCurrency}". INR required.`,
-            },
-          };
-        }
-        if (!['captured', 'authorized'].includes(payStatus)) {
-          return {
-            status: 400,
-            body: {
-              verified: false,
-              error: `Razorpay reports payment status as "${payStatus || 'unpaid'}". Payment is not complete.`,
-            },
-          };
-        }
+      if (!rzpPaymentData) {
+        return {
+          status: 502,
+          body: {
+            verified: false,
+            error: 'Invalid payment confirmation response from Razorpay gateway.',
+          },
+        };
       }
 
       const rzpNotes: Record<string, any> = rzpOrderData?.notes && typeof rzpOrderData.notes === 'object' ? rzpOrderData.notes : {};
@@ -2797,18 +2900,68 @@ app.post('/api/payment/verify', async (req: Request, res: Response) => {
         authAmountINR = roundCurrency(Math.max(1, authItemsTotalINR + authPackagingFee + authShippingFee - authDiscountAmount));
       }
 
-      if (gatewayPaidPaise > 0) {
-        const expectedPaise = Math.round(authAmountINR * 100);
-        if (Math.abs(gatewayPaidPaise - expectedPaise) > 1) {
-          console.warn(`[Razorpay Amount Mismatch] Expected ${expectedPaise} paise, Gateway reported ${gatewayPaidPaise} paise.`);
-          return {
-            status: 400,
-            body: {
-              verified: false,
-              error: 'Payment amount mismatch detected against server order total.',
-            },
-          };
+      const expectedPaise = Math.round(authAmountINR * 100);
+      if (gatewayPaidPaise <= 0 || Math.abs(gatewayPaidPaise - expectedPaise) > 1) {
+        console.warn(`[Razorpay Amount Mismatch] Expected ${expectedPaise} paise, Gateway reported ${gatewayPaidPaise} paise.`);
+        return {
+          status: 400,
+          body: {
+            verified: false,
+            error: 'Payment amount mismatch detected against server order total.',
+          },
+        };
+      }
+
+      let payStatus = String(rzpPaymentData.status || '').toLowerCase();
+      const payCurrency = String(rzpPaymentData.currency || 'INR').toUpperCase();
+      if (rzpPaymentData.order_id && rzpPaymentData.order_id !== cleanRzpOrderId) {
+        return {
+          status: 400,
+          body: {
+            verified: false,
+            error: 'Payment does not belong to the specified Razorpay order.',
+          },
+        };
+      }
+      if (payCurrency !== 'INR') {
+        return {
+          status: 400,
+          body: {
+            verified: false,
+            error: `Unexpected payment currency "${payCurrency}". INR required.`,
+          },
+        };
+      }
+
+      // If payment is only authorized (not captured yet), explicitly capture it before marking order PAID
+      if (payStatus === 'authorized' && rzpPaymentData.captured !== true) {
+        const capRes = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(cleanRzpPaymentId)}/capture`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Basic ${auth}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ amount: expectedPaise, currency: 'INR' }),
+          signal: AbortSignal.timeout(10000),
+        }).catch(() => null);
+
+        if (capRes && capRes.ok) {
+          const capData = await capRes.json().catch(() => null);
+          if (capData) {
+            rzpPaymentData = capData;
+            payStatus = String(capData.status || '').toLowerCase();
+          }
         }
+      }
+
+      if (payStatus !== 'captured' && rzpPaymentData.captured !== true) {
+        return {
+          status: 400,
+          body: {
+            verified: false,
+            error: `Razorpay reports payment status as "${payStatus || 'unpaid'}". Only captured payments confirm an order.`,
+          },
+        };
       }
 
       const resolvedOrderNum = String(
@@ -2861,7 +3014,7 @@ app.post('/api/payment/verify', async (req: Request, res: Response) => {
         ],
       };
 
-      const savedOrder = await persistOrderRecord(orderToPersist, {
+      const savedOrder = await persistOrderStateWithDevFallback(orderToPersist, {
         skipOrderItemsWrite: Boolean(sOrder),
       });
       console.log(`✅ [Payment Verified] Order #${savedOrder.orderNumber} verified (${cleanRzpPaymentId}) -> CONFIRMED | maker_share_amount: ₹${savedOrder.makerShareAmount}`);
@@ -2915,15 +3068,16 @@ app.post('/api/payment/record-pending', async (req: Request, res: Response) => {
         return { status: 200, body: { success: true, alreadyPaid: true } };
       }
 
-      if (currentPayStatus === 'pending') {
+      if (currentPayStatus === 'pending' && String(sOrder.status || '').toLowerCase() === 'pending_payment') {
         return { status: 200, body: { success: true, recorded: true } };
       }
 
       const nowIso = new Date().toISOString();
       const updatedOrder = {
         ...sOrder,
-        paymentStatus: 'pending',
+        paymentStatus: currentPayStatus === 'failed' ? 'failed' : 'pending',
         status: 'pending_payment',
+        makerId: null,
         updatedAt: nowIso,
         statusHistory: [
           ...(Array.isArray(sOrder.statusHistory) ? sOrder.statusHistory : []),
@@ -4434,6 +4588,19 @@ app.post('/api/webhook/razorpay', async (req: Request, res: Response) => {
       }
 
       if (event === 'payment.captured' || event === 'order.paid') {
+        if (event === 'payment.captured' && payment?.status && String(payment.status).toLowerCase() !== 'captured') {
+          return { status: 'ignored', reason: 'not_captured' };
+        }
+        if (
+          event === 'order.paid' &&
+          orderEntity?.status &&
+          String(orderEntity.status).toLowerCase() !== 'paid' &&
+          payment?.status &&
+          String(payment.status).toLowerCase() !== 'captured'
+        ) {
+          return { status: 'ignored', reason: 'order_not_paid' };
+        }
+
         const existingOrder =
           SERVER_ORDERS.find(
             (o) =>
@@ -4470,7 +4637,7 @@ app.post('/api/webhook/razorpay', async (req: Request, res: Response) => {
 
         if (wasAlreadyPaid && (!paymentId || existingOrder?.paymentGatewayPaymentId === paymentId)) {
           if (existingOrder && !existingOrder.processedWebhookEvents?.includes(eventId)) {
-            await persistOrderRecord(
+            await persistOrderStateWithDevFallback(
               {
                 ...existingOrder,
                 processedWebhookEvents: nextWebhookList,
@@ -4524,7 +4691,7 @@ app.post('/api/webhook/razorpay', async (req: Request, res: Response) => {
           ],
         };
 
-        const savedOrder = await persistOrderRecord(orderToPersist, {
+        const savedOrder = await persistOrderStateWithDevFallback(orderToPersist, {
           skipOrderItemsWrite: Boolean(existingOrder),
         });
         console.log(`✅ [Razorpay Webhook] Order #${savedOrder.orderNumber} marked PAID & CONFIRMED (maker_share_amount: ₹${savedOrder.makerShareAmount}).`);
@@ -4548,7 +4715,7 @@ app.post('/api/webhook/razorpay', async (req: Request, res: Response) => {
 
         if (existingOrder && !isOrderPaid(existingOrder)) {
           const nextWebhookList = Array.from(new Set([...(existingOrder.processedWebhookEvents || []), eventId])).slice(-20);
-          await persistOrderRecord(
+          await persistOrderStateWithDevFallback(
             {
               ...existingOrder,
               paymentStatus: existingOrder.paymentStatus === 'failed' ? 'failed' : 'pending',
@@ -4594,7 +4761,7 @@ app.post('/api/webhook/razorpay', async (req: Request, res: Response) => {
           }
 
           const nextWebhookList = Array.from(new Set([...(sOrder.processedWebhookEvents || []), eventId])).slice(-20);
-          await persistOrderRecord(
+          await persistOrderStateWithDevFallback(
             {
               ...sOrder,
               paymentStatus: 'failed',
@@ -4627,7 +4794,7 @@ app.post('/api/webhook/razorpay', async (req: Request, res: Response) => {
             (await fetchOrderFromDbByRef(refundPaymentId));
           if (sOrder) {
             const nextWebhookList = Array.from(new Set([...(sOrder.processedWebhookEvents || []), eventId])).slice(-20);
-            await persistOrderRecord(
+            await persistOrderStateWithDevFallback(
               {
                 ...sOrder,
                 paymentStatus: 'refunded',

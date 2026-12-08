@@ -30,6 +30,7 @@ export const OrdersManagementSection: React.FC<OrdersManagementSectionProps> = (
   showToast,
 }) => {
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid' | 'pending' | 'failed'>('all');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [targetOverrideStatus, setTargetOverrideStatus] = useState<string>('');
   const [overrideNote, setOverrideNote] = useState<string>('');
@@ -39,6 +40,16 @@ export const OrdersManagementSection: React.FC<OrdersManagementSectionProps> = (
   const [clearConfirmInput, setClearConfirmInput] = useState('');
   const [isClearing, setIsClearing] = useState(false);
 
+  const normalizePayStatus = (order: Order) => {
+    const raw = String(order.paymentStatus || 'pending').toLowerCase();
+    if (raw === 'paid' || raw === 'failed' || raw === 'refunded') return raw;
+    return 'pending';
+  };
+
+  const paidCount = orders.filter((o) => normalizePayStatus(o) === 'paid').length;
+  const pendingPayCount = orders.filter((o) => normalizePayStatus(o) === 'pending').length;
+  const failedPayCount = orders.filter((o) => normalizePayStatus(o) === 'failed').length;
+
   const getOrderMakerShare = (order: Order) => {
     if (order.makerShareAmount !== undefined && order.makerShareAmount !== null) {
       return Number(order.makerShareAmount);
@@ -47,9 +58,12 @@ export const OrdersManagementSection: React.FC<OrdersManagementSectionProps> = (
     return Number(order.amount || 0) * (pct / 100);
   };
 
-  const filteredOrders = orders.filter(
-    (o) => statusFilter === 'all' || o.status === statusFilter
-  );
+  const filteredOrders = orders.filter((o) => {
+    const matchesLifecycle = statusFilter === 'all' || o.status === statusFilter;
+    const payState = normalizePayStatus(o);
+    const matchesPayment = paymentFilter === 'all' || payState === paymentFilter;
+    return matchesLifecycle && matchesPayment;
+  });
 
   return (
     <div className="bg-white rounded-3xl p-6 md:p-8 border border-[#e7e0d8] shadow-xs space-y-6">
@@ -112,6 +126,36 @@ export const OrdersManagementSection: React.FC<OrdersManagementSectionProps> = (
         </div>
       )}
 
+      {/* Payment Verification Filter Bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mr-1">Payment:</span>
+        {[
+          { key: 'all', label: `All (${orders.length})` },
+          { key: 'paid', label: `Paid (${paidCount})` },
+          { key: 'pending', label: `Payment Pending (${pendingPayCount})` },
+          { key: 'failed', label: `Failed (${failedPayCount})` },
+        ].map((pf) => (
+          <button
+            key={pf.key}
+            type="button"
+            onClick={() => setPaymentFilter(pf.key as any)}
+            className={`px-3 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+              paymentFilter === pf.key
+                ? pf.key === 'paid'
+                  ? 'bg-emerald-700 text-white shadow-xs'
+                  : pf.key === 'failed'
+                  ? 'bg-red-700 text-white shadow-xs'
+                  : pf.key === 'pending'
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : 'bg-[#C85A32] text-white shadow-xs'
+                : 'bg-white text-slate-600 border border-[#e7e0d8] hover:border-slate-400'
+            }`}
+          >
+            {pf.label}
+          </button>
+        ))}
+      </div>
+
       {/* Status Filter Pills */}
       <div className="flex flex-wrap gap-2">
         {[
@@ -147,7 +191,10 @@ export const OrdersManagementSection: React.FC<OrdersManagementSectionProps> = (
         <p className="text-xs text-slate-500 py-8 text-center">No orders match this status filter.</p>
       ) : (
         <div className="space-y-3">
-          {filteredOrders.map((o) => (
+          {filteredOrders.map((o) => {
+            const payState = normalizePayStatus(o);
+            const rawPay = String(o.paymentStatus || '').toLowerCase();
+            return (
             <div
               key={o.id}
               onClick={() => {
@@ -164,23 +211,21 @@ export const OrdersManagementSection: React.FC<OrdersManagementSectionProps> = (
                   </span>
                   <span
                     className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full uppercase border ${
-                      o.paymentStatus === 'paid'
+                      payState === 'paid'
                         ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : o.paymentStatus === 'failed'
+                        : payState === 'failed'
                         ? 'bg-red-50 text-red-700 border-red-200'
-                        : o.paymentStatus === 'refunded'
+                        : rawPay === 'refunded'
                         ? 'bg-slate-100 text-slate-700 border-slate-300'
                         : 'bg-amber-50 text-amber-800 border-amber-200'
                     }`}
                   >
-                    {o.paymentStatus === 'paid'
+                    {payState === 'paid'
                       ? 'PAID'
-                      : o.paymentStatus === 'failed'
+                      : payState === 'failed'
                       ? 'FAILED'
-                      : o.paymentStatus === 'refunded'
+                      : rawPay === 'refunded'
                       ? 'REFUNDED'
-                      : o.paymentStatus === 'created'
-                      ? 'UNPAID (CREATED)'
                       : 'PAYMENT PENDING'}
                   </span>
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#C85A32]/10 text-[#C85A32] uppercase">
@@ -222,7 +267,8 @@ export const OrdersManagementSection: React.FC<OrdersManagementSectionProps> = (
                 </button>
               </div>
             </div>
-          ))}
+          );
+          })}
         </div>
       )}
 
@@ -286,28 +332,37 @@ export const OrdersManagementSection: React.FC<OrdersManagementSectionProps> = (
 
                 <div className="space-y-1">
                   <label className="font-bold text-slate-700">Set Order Status:</label>
+                  {normalizePayStatus(selectedOrder) !== 'paid' && (
+                    <p className="text-[11px] font-semibold text-amber-800 bg-amber-100/80 px-2.5 py-1.5 rounded-lg">
+                      Payment is not verified yet. Fulfillment confirmation is locked until Razorpay verifies payment.
+                    </p>
+                  )}
                   <select
                     value={targetOverrideStatus}
                     onChange={(e) => setTargetOverrideStatus(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold text-xs"
                   >
                     <option value="pending_payment">Pending Payment</option>
-                    <option value="confirmed">Confirmed (Paid)</option>
-                    <option value="awaiting_maker_acceptance">Awaiting Maker Acceptance</option>
-                    <option value="accepted">Accepted by Maker</option>
-                    <option value="processing">Processing</option>
-                    <option value="in_production">In Production</option>
-                    <option value="quality_check">Quality Check</option>
-                    <option value="ready_to_pack">Ready to Pack</option>
-                    <option value="packed">Packed</option>
-                    <option value="ready_to_ship">Ready to Ship</option>
-                    <option value="shipped">Shipped</option>
-                    <option value="shipment_booked">Shipment Booked</option>
-                    <option value="picked_up">Picked Up</option>
-                    <option value="in_transit">In Transit</option>
-                    <option value="out_for_delivery">Out for Delivery</option>
-                    <option value="delivered">Delivered</option>
-                    <option value="completed">Completed</option>
+                    {normalizePayStatus(selectedOrder) === 'paid' && (
+                      <>
+                        <option value="confirmed">Confirmed (Paid)</option>
+                        <option value="awaiting_maker_acceptance">Awaiting Maker Acceptance</option>
+                        <option value="accepted">Accepted by Maker</option>
+                        <option value="processing">Processing</option>
+                        <option value="in_production">In Production</option>
+                        <option value="quality_check">Quality Check</option>
+                        <option value="ready_to_pack">Ready to Pack</option>
+                        <option value="packed">Packed</option>
+                        <option value="ready_to_ship">Ready to Ship</option>
+                        <option value="shipped">Shipped</option>
+                        <option value="shipment_booked">Shipment Booked</option>
+                        <option value="picked_up">Picked Up</option>
+                        <option value="in_transit">In Transit</option>
+                        <option value="out_for_delivery">Out for Delivery</option>
+                        <option value="delivered">Delivered</option>
+                        <option value="completed">Completed</option>
+                      </>
+                    )}
                     <option value="cancelled">Cancelled / Refunded</option>
                   </select>
                 </div>
