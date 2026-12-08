@@ -285,8 +285,16 @@ export const OrderTrackingPage: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-bold px-3 py-1 rounded-full border bg-emerald-50 text-emerald-800 border-emerald-200 uppercase tracking-wider">
-                  Payment: {selectedOrder.paymentStatus}
+                <span
+                  className={`text-xs font-bold px-3 py-1 rounded-full border uppercase tracking-wider ${
+                    String(selectedOrder.paymentStatus || '').toLowerCase() === 'paid'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : String(selectedOrder.paymentStatus || '').toLowerCase() === 'failed'
+                      ? 'bg-red-50 text-red-800 border-red-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                  }`}
+                >
+                  Payment: {selectedOrder.paymentStatus || 'pending'}
                 </span>
                 <span className="text-xs font-bold px-3 py-1 rounded-full border bg-[#C85A32]/10 text-[#C85A32] border-[#C85A32]/30 uppercase tracking-wider">
                   Status: {selectedOrder.status.replace(/_/g, ' ')}

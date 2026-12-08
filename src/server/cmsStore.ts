@@ -653,11 +653,34 @@ export const DEFAULT_COUPONS: CouponItem[] = [
   },
 ];
 
+const SETTINGS_CACHE_TTL_MS = 15_000;
+const CACHEABLE_SETTING_KEYS = new Set([
+  'website_settings_v1',
+  'maker_profiles_ext_v1',
+  'platform_settings',
+  'coupons_v1',
+]);
+const settingKeyCache = new Map<string, { value: any; expiresAt: number }>();
+
+export function invalidateSettingKeyCache(key?: string): void {
+  if (key) {
+    settingKeyCache.delete(key);
+  } else {
+    settingKeyCache.clear();
+  }
+}
+
 export async function readSettingKey<T>(
   reader: SupabaseClient,
   key: string,
   fallback: T
 ): Promise<T> {
+  if (CACHEABLE_SETTING_KEYS.has(key)) {
+    const cached = settingKeyCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value as T;
+    }
+  }
   try {
     const { data, error } = await reader
       .from('site_settings')
@@ -665,6 +688,9 @@ export async function readSettingKey<T>(
       .eq('key', key)
       .maybeSingle();
     if (!error && data?.value !== undefined && data?.value !== null) {
+      if (CACHEABLE_SETTING_KEYS.has(key)) {
+        settingKeyCache.set(key, { value: data.value, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS });
+      }
       return data.value as T;
     }
   } catch {}
@@ -690,13 +716,20 @@ export async function writeSettingKey(
         { onConflict: 'key' }
       );
     if (error) return { ok: false, error: error.message };
+    settingKeyCache.delete(key);
     return { ok: true };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Failed to save setting' };
   }
 }
 
+let cachedWebsiteSettings: { value: WebsiteSettings; expiresAt: number } | null = null;
+let cachedCouponsList: { value: CouponItem[]; expiresAt: number } | null = null;
+
 export async function loadWebsiteSettings(reader: SupabaseClient): Promise<WebsiteSettings> {
+  if (cachedWebsiteSettings && cachedWebsiteSettings.expiresAt > Date.now()) {
+    return cachedWebsiteSettings.value;
+  }
   try {
     const { data, error } = await reader
       .from('website_settings')
@@ -705,7 +738,7 @@ export async function loadWebsiteSettings(reader: SupabaseClient): Promise<Websi
       .maybeSingle();
 
     if (!error && data) {
-      return {
+      const resolved: WebsiteSettings = {
         ...DEFAULT_WEBSITE_SETTINGS,
         siteName: data.site_name || DEFAULT_WEBSITE_SETTINGS.siteName,
         tagline: data.tagline || DEFAULT_WEBSITE_SETTINGS.tagline,
@@ -750,6 +783,8 @@ export async function loadWebsiteSettings(reader: SupabaseClient): Promise<Websi
         },
         updatedAt: data.updated_at,
       };
+      cachedWebsiteSettings = { value: resolved, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS };
+      return resolved;
     }
   } catch {}
 
@@ -758,7 +793,7 @@ export async function loadWebsiteSettings(reader: SupabaseClient): Promise<Websi
     'website_settings_v1',
     {}
   );
-  return {
+  const fallbackResolved: WebsiteSettings = {
     ...DEFAULT_WEBSITE_SETTINGS,
     ...fallbackStored,
     socialLinks: {
@@ -778,6 +813,8 @@ export async function loadWebsiteSettings(reader: SupabaseClient): Promise<Websi
       ...(fallbackStored.seo || {}),
     },
   };
+  cachedWebsiteSettings = { value: fallbackResolved, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS };
+  return fallbackResolved;
 }
 
 export async function saveWebsiteSettings(
@@ -852,6 +889,7 @@ export async function saveWebsiteSettings(
     normalized,
     'Global website settings, pricing rules, SEO, and contact forwarding configuration'
   );
+  cachedWebsiteSettings = { value: normalized, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS };
   return normalized;
 }
 
@@ -1446,25 +1484,32 @@ function normalizeSafeCoupon(raw: any, idx = 0): CouponItem {
 }
 
 export async function loadCouponsList(reader: SupabaseClient): Promise<CouponItem[]> {
+  if (cachedCouponsList && cachedCouponsList.expiresAt > Date.now()) {
+    return cachedCouponsList.value;
+  }
   try {
     const { data, error } = await reader
       .from('coupons')
       .select('*')
       .order('created_at', { ascending: false });
     if (!error && Array.isArray(data) && data.length > 0) {
-      return data
+      const list = data
         .filter((row: any) => !isBlockedTestCoupon(row.code, row))
         .map((row: any, idx: number) => normalizeSafeCoupon(row, idx))
         .filter((c) => c.code.length > 0);
+      cachedCouponsList = { value: list, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS };
+      return list;
     }
   } catch {}
 
   const stored = await readSettingKey<CouponItem[] | null>(reader, 'coupons_v1', null);
   if (Array.isArray(stored) && stored.length > 0) {
-    return stored
+    const list = stored
       .filter((c: any) => !isBlockedTestCoupon(c?.code, c))
       .map((c: any, idx: number) => normalizeSafeCoupon(c, idx))
       .filter((c) => c.code.length > 0);
+    cachedCouponsList = { value: list, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS };
+    return list;
   }
   return DEFAULT_COUPONS;
 }
@@ -1508,10 +1553,12 @@ export async function saveCouponsList(
   } catch {}
 
   await writeSettingKey(writer, 'coupons_v1', clean, 'Promotional coupons');
+  cachedCouponsList = { value: clean, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS };
   return clean;
 }
 
 export async function purgeBlockedTestCoupons(writer: SupabaseClient): Promise<void> {
+  cachedCouponsList = null;
   const blockedCodes = Array.from(BLOCKED_TEST_COUPON_CODES);
   try {
     await writer.from('coupons').delete().in('code', blockedCodes);
@@ -1533,6 +1580,7 @@ export async function purgeBlockedTestCoupons(writer: SupabaseClient): Promise<v
 }
 
 export async function incrementCouponUsage(writer: SupabaseClient, rawCode: string): Promise<void> {
+  cachedCouponsList = null;
   const cleanCode = String(rawCode || '').trim().toUpperCase();
   if (!cleanCode || isBlockedTestCoupon(cleanCode)) return;
 

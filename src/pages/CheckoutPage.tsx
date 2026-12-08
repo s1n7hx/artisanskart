@@ -28,12 +28,11 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { Product, CustomerAddress, OrderItemSnapshot, PostalLookupResult, CourierServiceabilityResult } from '../types';
-import { initiateRazorpayPayment } from '../services/razorpay';
+import { initiateRazorpayPayment, preloadRazorpaySdk } from '../services/razorpay';
 import { OrderTimeline } from '../components/OrderTimeline';
 import {
   fetchCustomerAddresses,
   saveCustomerAddress,
-  createOrderRecord,
   validateCouponCodeAsync,
   getStoredOrders,
   saveStoredOrders,
@@ -131,10 +130,17 @@ export const CheckoutPage: React.FC = () => {
   // Payment method: Razorpay only (Cash on delivery is strictly disabled)
   const [paymentMethod] = useState<'razorpay'>('razorpay');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [checkoutError, setCheckoutError] = useState('');
+  const submitLockRef = useRef(false);
   const [orderComplete, setOrderComplete] = useState(false);
   const [completedOrderNumber, setCompletedOrderNumber] = useState('');
   const [completedTrackingAwb, setCompletedTrackingAwb] = useState('');
   const [completedOrderSnapshot, setCompletedOrderSnapshot] = useState<any>(null);
+
+  // Preload Razorpay Checkout script in the background so opening modal has zero script-load lag
+  useEffect(() => {
+    preloadRazorpaySdk().catch(() => {});
+  }, []);
 
   // Core Lookup Logic: Runs real postal lookup, then separate courier check
   const executePostalAndCourierLookup = async (cleanPin: string, reqId: number) => {
@@ -421,9 +427,12 @@ export const CheckoutPage: React.FC = () => {
     };
   }, [itemsSubtotal, appliedCoupon]);
 
-  // Order Submission with Server Validation & Pre-payment Database Persistence
+  // Fast Single-Roundtrip Order Submission & Razorpay Gateway Launch
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    // Synchronous duplicate-click guard
+    if (submitLockRef.current || isProcessing) return;
 
     if (checkoutItems.length === 0) {
       showToast('Your order cart is empty.', 'alert-circle');
@@ -440,51 +449,11 @@ export const CheckoutPage: React.FC = () => {
       return;
     }
 
-    // Prevent duplicate submission
-    if (isProcessing) return;
+    submitLockRef.current = true;
     setIsProcessing(true);
+    setCheckoutError('');
 
     try {
-      // 1. Validate Order & Prices with trusted server endpoint
-      const validateRes = await fetch('/api/checkout/validate-order', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          items: checkoutItems.map((ci) => ({
-            id: ci.id,
-            uuid: ci.product?.uuid,
-            productUuid: ci.product?.uuid,
-            slug: ci.product?.slug,
-            qty: ci.qty,
-            title: ci.product?.title,
-            price: ci.product?.price,
-            maker: ci.product?.maker,
-            makerId: ci.product?.makerId,
-            imageUrl: ci.product?.image,
-            weightKg: ci.product?.weightKg || 0.5,
-          })),
-          couponCode: appliedCoupon,
-          pincode,
-          shippingFee: effectiveShippingFee,
-          userEmail: currentUser?.email,
-          userRole: userRole,
-        }),
-      });
-
-      const validatedData = await validateRes.json().catch(() => ({}));
-      if (!validateRes.ok || !validatedData.valid || !Number.isFinite(Number(validatedData.totalAmount)) || Number(validatedData.totalAmount) < 1) {
-        throw new Error(validatedData.error || 'Could not verify order pricing on server. Please refresh and try again.');
-      }
-
-      const verifiedTotal = Number(validatedData.totalAmount);
-      const serverItemsTotal = Number(validatedData.itemsTotal ?? itemsSubtotal);
-      const serverPackagingFee = Number(validatedData.packagingFee ?? packagingFee);
-      const serverShippingFee = Number(validatedData.shippingFee ?? effectiveShippingFee);
-      const serverDiscount = Number(validatedData.discountAmount ?? 0);
-      const serverCouponCode = validatedData.couponApplied || undefined;
-      const authoritativePercent = Number(validatedData.makerEarningPercent || makerEarningPercent || 65);
-
-      // 2. Prepare Customer Address object
       const shippingAddressObj: CustomerAddress = {
         id: selectedAddressId !== 'new' ? selectedAddressId : `addr_${Date.now()}`,
         userId: currentUser?.id,
@@ -504,125 +473,98 @@ export const CheckoutPage: React.FC = () => {
         saveCustomerAddress(shippingAddressObj).catch(() => {});
       }
 
-      // 3. Snapshot Order Items with exact 2-decimal maker_share_amount & product UUIDs
-      const round2 = (v: number) => Math.round(v * 100) / 100;
-      const orderItemSnapshots: OrderItemSnapshot[] = checkoutItems.map((ci) => ({
-        productId: ci.product!.id,
-        productUuid: ci.product!.uuid,
-        uuid: ci.product!.uuid,
-        slug: ci.product!.slug,
-        title: ci.product!.title,
-        imageUrl: ci.product!.image,
-        unitPrice: ci.product!.price,
-        quantity: ci.qty,
-        subtotal: round2(ci.subtotal),
-        makerName: ci.product!.maker,
-        makerId: ci.product!.makerId,
-        makerEarningPercent: authoritativePercent,
-        makerShareAmount: round2(ci.subtotal * (authoritativePercent / 100)),
-        productionStatus: 'pending',
+      const payloadItems = checkoutItems.map((ci) => ({
+        id: ci.id,
+        uuid: ci.product?.uuid,
+        productUuid: ci.product?.uuid,
+        slug: ci.product?.slug,
+        qty: ci.qty,
+        title: ci.product?.title,
+        price: ci.product?.price,
+        maker: ci.product?.maker,
+        makerId: ci.product?.makerId,
+        imageUrl: ci.product?.image,
+        weightKg: ci.product?.weightKg || 0.5,
       }));
 
-      const calculatedMakerShareAmount =
-        validatedData.makerShareAmount !== undefined
-          ? round2(Number(validatedData.makerShareAmount))
-          : round2(orderItemSnapshots.reduce((s, it) => s + Number(it.makerShareAmount || 0), 0));
-
-      const orderNum = `AK-2026-${Math.floor(10000 + Math.random() * 90000)}`;
-      const awb = `NP-${Math.floor(100000 + Math.random() * 900000)}`;
-
-      // Razorpay Prepaid Payment Flow (Mandatory verified online payment)
-      // Pre-persist order as pending before launching Razorpay gateway
-      const initialPrepaidOrder = await createOrderRecord({
-        orderNumber: orderNum,
-        customerId: currentUser?.id,
-        customerName: fullName.trim(),
-        customerEmail: email.trim(),
-        customerPhone: phone.trim(),
-        shippingAddress: shippingAddressObj,
-        amount: verifiedTotal,
-        itemsTotal: serverItemsTotal,
-        packagingFee: serverPackagingFee,
-        shippingFee: serverShippingFee,
-        discountAmount: serverDiscount,
-        couponCode: serverCouponCode,
-        makerEarningPercent: authoritativePercent,
-        makerShareAmount: calculatedMakerShareAmount,
-        makerShares: validatedData.makerShares,
-        status: 'order_placed',
-        paymentStatus: 'pending',
-        paymentMethod: 'razorpay',
-        trackingAwb: awb,
-        courierName: courierResult?.courierName || (courierResult?.serviceable ? 'NimbusPost Express Partner' : 'Standard Hub Dispatch'),
-        items: orderItemSnapshots,
-        makerId: checkoutItems[0]?.product?.makerId,
-        makerName: checkoutItems[0]?.product?.maker,
-        pickupPincode: checkoutItems[0]?.product?.pickupPincode || '110016',
-      });
-
+      // Single fast server call computes pricing, creates Razorpay order, persists PENDING_PAYMENT record, and opens Checkout
       await initiateRazorpayPayment({
-        amount: verifiedTotal,
-        orderNumber: orderNum,
+        amount: grandTotal,
         customerName: fullName.trim(),
         customerEmail: email.trim() || 'customer@artisanskart.in',
         customerPhone: phone.trim() || '9999999999',
-        items: checkoutItems.map((ci) => ({
-          id: ci.id,
-          uuid: ci.product?.uuid,
-          productUuid: ci.product?.uuid,
-          slug: ci.product?.slug,
-          qty: ci.qty,
-          title: ci.product?.title,
-          price: ci.product?.price,
-          maker: ci.product?.maker,
-          makerId: ci.product?.makerId,
-          imageUrl: ci.product?.image,
-          weightKg: ci.product?.weightKg || 0.5,
-        })),
-        couponCode: serverCouponCode || '',
-        shippingFee: serverShippingFee,
+        shippingAddress: shippingAddressObj,
+        pickupPincode: checkoutItems[0]?.product?.pickupPincode || '110016',
+        courierName: courierResult?.courierName || (courierResult?.serviceable ? 'NimbusPost Express Partner' : 'Standard Hub Dispatch'),
+        items: payloadItems,
+        couponCode: appliedCoupon || '',
+        shippingFee: effectiveShippingFee,
         userEmail: currentUser?.email,
         userRole: userRole,
-        description: `ArtisansKart Order #${orderNum} for ${checkoutItems.reduce((s, c) => s + c.qty, 0)} handcrafted creations`,
-        notes: {
-          order_number: orderNum,
+        description: `ArtisansKart Order for ${checkoutItems.reduce((s, c) => s + c.qty, 0)} handcrafted creations`,
+        onOrderInitialized: (pendingOrder, orderNum) => {
+          if (pendingOrder && orderNum) {
+            const existingLocal = getStoredOrders();
+            saveStoredOrders([
+              pendingOrder,
+              ...existingLocal.filter((o) => o.orderNumber !== orderNum),
+            ]);
+          }
         },
         onSuccess: async (payRes) => {
+          const finalOrderNumber = payRes.orderNumber || payRes.order?.orderNumber || '';
           const confirmedRecord = payRes.order || {
-            ...initialPrepaidOrder,
+            orderNumber: finalOrderNumber,
             paymentStatus: 'paid',
             paymentGatewayOrderId: payRes.razorpayOrderId,
             paymentGatewayPaymentId: payRes.razorpayPaymentId,
-            status: 'awaiting_maker_acceptance',
+            status: 'confirmed',
           };
           const resolvedAwb = confirmedRecord.trackingAwb || `NP-${payRes.razorpayPaymentId.slice(-6).toUpperCase()}`;
 
           const existingLocal = getStoredOrders();
           saveStoredOrders([
             confirmedRecord,
-            ...existingLocal.filter((o) => o.orderNumber !== orderNum),
+            ...existingLocal.filter((o) => o.orderNumber !== finalOrderNumber),
           ]);
 
-          setCompletedOrderNumber(orderNum);
+          setCompletedOrderNumber(finalOrderNumber);
           setCompletedTrackingAwb(resolvedAwb);
           setCompletedOrderSnapshot(confirmedRecord);
           confirmCheckout();
+          submitLockRef.current = false;
           setIsProcessing(false);
           setOrderComplete(true);
-          showToast(`Payment verified! Order #${orderNum} placed.`, 'check-circle');
-          navigate(`/order-confirmation/${orderNum}`);
+          showToast(`Payment verified! Order #${finalOrderNumber} confirmed.`, 'check-circle');
+          navigate(`/order-confirmation/${finalOrderNumber}`);
         },
-        onFailure: (err) => {
+        onFailure: (err, orderNum) => {
+          submitLockRef.current = false;
           setIsProcessing(false);
-          showToast(err?.message || 'Payment was unsuccessful or cancelled.', 'alert-circle');
+          const msg = err?.description || err?.message || 'Payment was unsuccessful or cancelled.';
+          setCheckoutError(msg);
+          showToast(msg, 'alert-circle');
+          if (orderNum) {
+            const existingLocal = getStoredOrders();
+            saveStoredOrders(
+              existingLocal.map((o) =>
+                o.orderNumber === orderNum ? { ...o, paymentStatus: 'failed', status: 'pending_payment' } : o
+              )
+            );
+          }
         },
         onDismiss: () => {
+          submitLockRef.current = false;
           setIsProcessing(false);
+          showToast('Payment cancelled. Your order remains awaiting payment.', 'info');
         },
       });
     } catch (err: any) {
+      submitLockRef.current = false;
       setIsProcessing(false);
-      showToast(err?.message || 'Could not place order. Please try again.', 'alert-circle');
+      const msg = err?.message || 'Could not initiate checkout. Please try again.';
+      setCheckoutError(msg);
+      showToast(msg, 'alert-circle');
     }
   };
 
@@ -669,7 +611,7 @@ export const CheckoutPage: React.FC = () => {
                 completedOrderSnapshot || {
                   id: Date.now(),
                   orderNumber: completedOrderNumber,
-                  status: 'awaiting_maker_acceptance',
+                  status: 'confirmed',
                   trackingAwb: completedTrackingAwb,
                   courierName: 'NimbusPost Express Partner',
                   amount: completedOrderSnapshot?.amount || grandTotal,
@@ -1326,6 +1268,13 @@ export const CheckoutPage: React.FC = () => {
               </div>
             </div>
 
+            {checkoutError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <span>{checkoutError}</span>
+              </div>
+            )}
+
             {/* Place Order Button */}
             <button
               type="submit"
@@ -1335,7 +1284,7 @@ export const CheckoutPage: React.FC = () => {
               {isProcessing ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Processing Secure Order...</span>
+                  <span>Opening Razorpay Checkout...</span>
                 </>
               ) : (
                 <>

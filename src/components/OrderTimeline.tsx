@@ -11,13 +11,13 @@ const statusSteps: { key: string; label: string; icon: React.ReactNode; matching
     key: 'confirmed',
     label: 'Order Confirmed',
     icon: <CheckCircle2 className="w-4 h-4" />,
-    matchingStatuses: ['order_placed', 'new'],
+    matchingStatuses: ['confirmed', 'order_placed', 'new'],
   },
   {
     key: 'processing',
     label: 'Studio Assigned',
     icon: <Clock className="w-4 h-4" />,
-    matchingStatuses: ['awaiting_maker_acceptance'],
+    matchingStatuses: ['awaiting_maker_acceptance', 'processing'],
   },
   {
     key: 'accepted',
@@ -41,7 +41,7 @@ const statusSteps: { key: string; label: string; icon: React.ReactNode; matching
     key: 'in_transit',
     label: 'Shipped (In Transit)',
     icon: <Truck className="w-4 h-4" />,
-    matchingStatuses: ['picked_up', 'in_transit'],
+    matchingStatuses: ['shipped', 'picked_up', 'in_transit'],
   },
   {
     key: 'out_for_delivery',
@@ -60,6 +60,9 @@ const statusSteps: { key: string; label: string; icon: React.ReactNode; matching
 export const OrderTimeline: React.FC<OrderTimelineProps> = ({ order }) => {
   const [copied, setCopied] = React.useState(false);
 
+  const isPendingPayment =
+    order.status === 'pending_payment' ||
+    (String(order.paymentStatus || '').toLowerCase() !== 'paid' && order.status !== 'cancelled' && order.status !== 'maker_rejected');
   const isCancelled = order.status === 'cancelled' || order.status === 'maker_rejected';
   const isDeliveryException = order.status === 'delivery_exception' || order.status === 'shipment_failed';
 
@@ -68,7 +71,7 @@ export const OrderTimeline: React.FC<OrderTimelineProps> = ({ order }) => {
     step.matchingStatuses.includes(order.status)
   );
 
-  const activeIndex = currentStatusIndex >= 0 ? currentStatusIndex : 0;
+  const activeIndex = isPendingPayment ? -1 : currentStatusIndex >= 0 ? currentStatusIndex : 0;
 
   const handleCopyAwb = () => {
     if (order.trackingAwb) {
@@ -80,6 +83,27 @@ export const OrderTimeline: React.FC<OrderTimelineProps> = ({ order }) => {
 
   return (
     <div className="w-full py-4 space-y-5">
+      {/* Unpaid / Awaiting Payment Verification Banner */}
+      {isPendingPayment && !isCancelled && (
+        <div
+          className={`p-4 rounded-2xl border flex items-center gap-3 text-xs font-medium ${
+            order.paymentStatus === 'failed'
+              ? 'bg-red-50 border-red-200 text-red-800'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}
+        >
+          <Clock className={`w-5 h-5 shrink-0 ${order.paymentStatus === 'failed' ? 'text-red-600' : 'text-amber-600'}`} />
+          <div>
+            <p className="font-bold">
+              {order.paymentStatus === 'failed' ? 'Payment Failed — Order Not Confirmed' : 'Awaiting Online Payment Verification'}
+            </p>
+            <p className="opacity-85">
+              This order will be confirmed and assigned to the artisan studio only after Razorpay verifies your payment.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Failure / Exception Banners */}
       {isCancelled && (
         <div className="p-4 rounded-2xl bg-red-50 border border-red-200 flex items-center gap-3 text-red-800 text-xs font-medium">
@@ -115,7 +139,7 @@ export const OrderTimeline: React.FC<OrderTimelineProps> = ({ order }) => {
                 <div
                   className="h-full bg-[#C85A32] transition-all duration-500"
                   style={{
-                    width: `${Math.min(100, (activeIndex / (statusSteps.length - 1)) * 100)}%`,
+                    width: `${activeIndex < 0 ? 0 : Math.max(0, Math.min(100, (activeIndex / (statusSteps.length - 1)) * 100))}%`,
                   }}
                 />
               </div>

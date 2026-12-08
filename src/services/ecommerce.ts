@@ -700,13 +700,31 @@ export function mapSupabaseOrderRowToOrder(d: any): Order {
       ? Number(meta.makerShareAmount)
       : Math.round((Number(meta.itemsTotal ?? itemsSubtotal) * (makerEarningPercent / 100)) * 100) / 100;
 
-  const lifecycleStatus = (meta.lifecycleStatus ||
+  const paymentStatus = (d?.payment_status ||
+    meta.paymentStatus ||
+    (meta.paymentGatewayPaymentId
+      ? 'paid'
+      : d?.status === 'cancelled'
+      ? 'failed'
+      : ['accepted', 'processing', 'in_production', 'quality_check', 'ready_to_pack', 'packed', 'ready_to_ship', 'shipped', 'shipment_booked', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered', 'completed', 'ready'].includes(
+          String(d?.status || '').toLowerCase()
+        )
+      ? 'paid'
+      : 'pending')) as PaymentStatus;
+
+  let lifecycleStatus = (meta.lifecycleStatus ||
     (d?.status === 'pending'
-      ? 'awaiting_maker_acceptance'
+      ? paymentStatus === 'paid'
+        ? 'confirmed'
+        : 'pending_payment'
       : d?.status === 'completed'
       ? 'delivered'
       : d?.status) ||
-    'awaiting_maker_acceptance') as OrderStatus;
+    (paymentStatus === 'paid' ? 'confirmed' : 'pending_payment')) as OrderStatus;
+
+  if (lifecycleStatus === 'order_placed' && paymentStatus !== 'paid') {
+    lifecycleStatus = 'pending_payment';
+  }
 
   return {
     id: d?.id,
@@ -732,18 +750,12 @@ export function mapSupabaseOrderRowToOrder(d: any): Order {
     customerEmail: d?.customer_email || undefined,
     customerPhone: d?.customer_phone || '',
     shippingAddress: rawAddress,
-    paymentStatus: (d?.payment_status ||
-      meta.paymentStatus ||
-      (d?.status === 'cancelled'
-        ? 'failed'
-        : ['accepted', 'in_production', 'quality_check', 'ready_to_pack', 'packed', 'ready_to_ship', 'shipment_booked', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered', 'completed', 'ready'].includes(
-            String(d?.status || '').toLowerCase()
-          )
-        ? 'paid'
-        : 'pending')) as PaymentStatus,
+    paymentStatus,
     paymentMethod: (d?.payment_method || meta.paymentMethod || 'razorpay') as PaymentMethod,
     paymentGatewayOrderId: d?.payment_gateway_order_id || meta.paymentGatewayOrderId || undefined,
     paymentGatewayPaymentId: d?.payment_gateway_payment_id || meta.paymentGatewayPaymentId || undefined,
+    paidAt: d?.paid_at || meta.paidAt || undefined,
+    paymentVerifiedAt: meta.paymentVerifiedAt || d?.paid_at || meta.paidAt || undefined,
     trackingAwb: d?.tracking_awb || meta.trackingAwb || undefined,
     courierName: d?.courier_name || meta.courierName || 'NimbusPost Express Partner',
     estimatedDelivery: d?.estimated_delivery || meta.estimatedDelivery || undefined,
@@ -753,7 +765,7 @@ export function mapSupabaseOrderRowToOrder(d: any): Order {
     parcelWeightKg: d?.parcel_weight_kg || meta.parcelWeightKg || undefined,
     parcelDimensions: d?.parcel_dimensions || meta.parcelDimensions || undefined,
     statusHistory: Array.isArray(meta.statusHistory) ? meta.statusHistory : [],
-    makerId: d?.assigned_maker_id || d?.maker_id || items[0]?.makerId || undefined,
+    makerId: paymentStatus === 'paid' ? d?.assigned_maker_id || d?.maker_id || items[0]?.makerId || undefined : d?.assigned_maker_id || undefined,
     makerName: meta.makerName || items[0]?.makerName || 'Independent Artisan',
     createdAt: d?.created_at,
     updatedAt: d?.updated_at,
@@ -801,7 +813,7 @@ export async function createOrderRecord(orderData: Partial<Order>): Promise<Orde
     product: orderData.items && orderData.items.length > 0 ? orderData.items.map((i) => `${i.title} (×${i.quantity})`).join(', ') : orderData.product || 'Handmade Craft',
     qty: orderData.items ? orderData.items.reduce((s, i) => s + i.quantity, 0) : orderData.qty || 1,
     deadline: orderData.deadline || deadlineDate.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' }),
-    status: (orderData.status || 'awaiting_maker_acceptance') as OrderStatus,
+    status: (orderData.status || 'pending_payment') as OrderStatus,
     amount: orderData.amount || 0,
     makerShareAmount: orderData.makerShareAmount,
     makerEarningPercent: orderData.makerEarningPercent,

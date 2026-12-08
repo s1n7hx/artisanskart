@@ -70,6 +70,8 @@ export interface AdminOverviewResponse {
   metrics: {
     totalRevenue: number;
     totalOrders: number;
+    paidOrders?: number;
+    unpaidOrders?: number;
     pendingOrders: number;
     totalProducts: number;
     publishedProducts: number;

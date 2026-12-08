@@ -200,11 +200,18 @@ export const OrderConfirmationPage: React.FC = () => {
               className={`inline-block mt-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full border uppercase ${
                 isPaymentVerified
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : String(order.paymentStatus || '').toLowerCase() === 'failed'
+                  ? 'bg-red-50 text-red-700 border-red-200'
                   : 'bg-amber-50 text-amber-700 border-amber-200'
               }`}
             >
               Payment: {order.paymentStatus || 'PENDING'}
             </span>
+            {isPaymentVerified && order.paidAt && (
+              <p className="text-[10px] text-emerald-700 mt-0.5">
+                Verified {new Date(order.paidAt).toLocaleString('en-IN')}
+              </p>
+            )}
           </div>
         </div>
 
@@ -212,8 +219,14 @@ export const OrderConfirmationPage: React.FC = () => {
         <div className="space-y-2">
           <h2 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center justify-between">
             <span>Live Production &amp; Delivery Progress</span>
-            <span className="text-emerald-700 font-bold bg-emerald-50 px-2.5 py-0.5 rounded-full text-[10px]">
-              {order.status ? order.status.replace(/_/g, ' ').toUpperCase() : 'AWAITING MAKER'}
+            <span
+              className={`font-bold px-2.5 py-0.5 rounded-full text-[10px] ${
+                isPaymentVerified
+                  ? 'text-emerald-700 bg-emerald-50'
+                  : 'text-amber-800 bg-amber-50'
+              }`}
+            >
+              {order.status ? order.status.replace(/_/g, ' ').toUpperCase() : isPaymentVerified ? 'CONFIRMED' : 'PENDING PAYMENT'}
             </span>
           </h2>
           <OrderTimeline order={order} />

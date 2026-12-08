@@ -111,17 +111,19 @@ export const MakerPortalPage: React.FC = () => {
     }
   };
 
-  // Filter orders assigned to this maker, containing this maker's crafted items, or unassigned awaiting acceptance
+  // Filter PAID orders assigned to this maker, containing this maker's crafted items, or unassigned paid orders awaiting acceptance
   const makerOrders = useMemo(() => {
     const currentName = (currentUser?.name || '').trim().toLowerCase();
     const currentId = currentUser?.id;
     const isPlatformAdmin = userRole === 'admin' || userRole === 'master_admin';
 
+    const paidOrders = orders.filter((o) => String(o.paymentStatus || '').toLowerCase() === 'paid');
+
     if (isPlatformAdmin) {
-      return orders;
+      return paidOrders;
     }
 
-    return orders.filter((o) => {
+    return paidOrders.filter((o) => {
       // 1. Orders explicitly assigned to this maker
       if (currentId && o.makerId === currentId) return true;
       if (currentName && o.makerName?.toLowerCase().includes(currentName)) return true;
@@ -142,11 +144,11 @@ export const MakerPortalPage: React.FC = () => {
         }
       }
 
-      // 3. Unassigned orders awaiting studio acceptance can be claimed by verified makers
+      // 3. Unassigned PAID orders awaiting studio acceptance can be claimed by verified makers
       const isAwaiting =
+        o.status === 'confirmed' ||
         o.status === 'awaiting_maker_acceptance' ||
         o.status === 'new' ||
-        o.status === 'order_placed' ||
         o.status === 'pending';
       if (isAwaiting && !o.makerId) {
         return true;
@@ -196,7 +198,9 @@ export const MakerPortalPage: React.FC = () => {
 
   const completed = makerOrders.filter((o) => o.status === 'completed' || o.status === 'delivered');
   const activeOrders = makerOrders.filter((o) => o.status !== 'completed' && o.status !== 'delivered' && o.status !== 'cancelled' && o.status !== 'maker_rejected');
-  const awaitingAcceptance = makerOrders.filter((o) => o.status === 'awaiting_maker_acceptance' || o.status === 'new' || o.status === 'order_placed');
+  const awaitingAcceptance = makerOrders.filter(
+    (o) => o.status === 'confirmed' || o.status === 'awaiting_maker_acceptance' || o.status === 'new' || o.status === 'order_placed'
+  );
   const totalEarnings = completed.reduce((s, o) => s + getOrderMakerShare(o), 0);
   const pendingEarnings = activeOrders.reduce((s, o) => s + getOrderMakerShare(o), 0);
 
@@ -205,7 +209,9 @@ export const MakerPortalPage: React.FC = () => {
       return awaitingAcceptance;
     }
     if (orderFilterTab === 'production') {
-      return activeOrders.filter((o) => o.status !== 'awaiting_maker_acceptance' && o.status !== 'new' && o.status !== 'order_placed');
+      return activeOrders.filter(
+        (o) => o.status !== 'confirmed' && o.status !== 'awaiting_maker_acceptance' && o.status !== 'new' && o.status !== 'order_placed'
+      );
     }
     if (orderFilterTab === 'completed') {
       return completed;
@@ -216,12 +222,14 @@ export const MakerPortalPage: React.FC = () => {
   // Friendly status labels & badges
   const getStatusBadge = (status: OrderStatus) => {
     switch (status) {
+      case 'confirmed':
       case 'awaiting_maker_acceptance':
       case 'new':
       case 'order_placed':
-        return { label: 'Awaiting Acceptance', cls: 'bg-amber-100 text-amber-900 border-amber-300' };
+        return { label: 'Confirmed • Awaiting Studio', cls: 'bg-amber-100 text-amber-900 border-amber-300' };
       case 'accepted':
         return { label: 'Order Accepted', cls: 'bg-blue-100 text-blue-900 border-blue-300' };
+      case 'processing':
       case 'in_production':
         return { label: 'In Studio Production', cls: 'bg-[#C85A32]/10 text-[#C85A32] border-[#C85A32]/30' };
       case 'quality_check':
@@ -554,6 +562,7 @@ export const MakerPortalPage: React.FC = () => {
               {displayedOrders.map((order) => {
                 const badge = getStatusBadge(order.status);
                 const isAwaitingAcceptance =
+                  order.status === 'confirmed' ||
                   order.status === 'awaiting_maker_acceptance' ||
                   order.status === 'new' ||
                   order.status === 'order_placed';

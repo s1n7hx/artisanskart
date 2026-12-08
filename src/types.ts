@@ -94,6 +94,10 @@ export interface ProductVariant {
 }
 
 export type OrderStatus =
+  | 'pending_payment'
+  | 'confirmed'
+  | 'processing'
+  | 'shipped'
   | 'order_placed'
   | 'awaiting_maker_acceptance'
   | 'accepted'
@@ -122,7 +126,7 @@ export type OrderStatus =
   | 'ready'
   | 'completed';
 
-export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded' | 'cod';
+export type PaymentStatus = 'created' | 'pending' | 'paid' | 'failed' | 'refunded' | 'cod';
 export type PaymentMethod = 'razorpay' | 'upi' | 'card' | 'netbanking' | 'cod';
 
 export interface OrderStatusHistoryItem {
@@ -250,6 +254,8 @@ export interface Order {
   paymentMethod?: PaymentMethod;
   paymentGatewayOrderId?: string;
   paymentGatewayPaymentId?: string;
+  paidAt?: string;
+  paymentVerifiedAt?: string;
   trackingAwb?: string;
   courierName?: string;
   shipmentId?: string;

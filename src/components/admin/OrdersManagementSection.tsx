@@ -116,7 +116,8 @@ export const OrdersManagementSection: React.FC<OrdersManagementSectionProps> = (
       <div className="flex flex-wrap gap-2">
         {[
           'all',
-          'order_placed',
+          'pending_payment',
+          'confirmed',
           'awaiting_maker_acceptance',
           'accepted',
           'in_production',
@@ -160,6 +161,27 @@ export const OrdersManagementSection: React.FC<OrdersManagementSectionProps> = (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-xs font-bold text-slate-500">
                     {o.orderNumber || `#ORD-2026-${o.id}`}
+                  </span>
+                  <span
+                    className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full uppercase border ${
+                      o.paymentStatus === 'paid'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : o.paymentStatus === 'failed'
+                        ? 'bg-red-50 text-red-700 border-red-200'
+                        : o.paymentStatus === 'refunded'
+                        ? 'bg-slate-100 text-slate-700 border-slate-300'
+                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                    }`}
+                  >
+                    {o.paymentStatus === 'paid'
+                      ? 'PAID'
+                      : o.paymentStatus === 'failed'
+                      ? 'FAILED'
+                      : o.paymentStatus === 'refunded'
+                      ? 'REFUNDED'
+                      : o.paymentStatus === 'created'
+                      ? 'UNPAID (CREATED)'
+                      : 'PAYMENT PENDING'}
                   </span>
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#C85A32]/10 text-[#C85A32] uppercase">
                     {o.status.replace(/_/g, ' ')}
@@ -234,8 +256,15 @@ export const OrdersManagementSection: React.FC<OrdersManagementSectionProps> = (
                 <span className="text-[10px] font-bold text-slate-400 uppercase">Purchased Crafts Snapshot</span>
                 <p className="font-bold text-slate-900">{selectedOrder.product}</p>
                 <p className="text-slate-600">
-                  Qty: {selectedOrder.qty} • Total: {currencySymbol}{selectedOrder.amount} • Payment: {selectedOrder.paymentStatus || 'paid'}
+                  Qty: {selectedOrder.qty} • Total: {currencySymbol}{selectedOrder.amount} • Payment:{' '}
+                  <strong className="uppercase">{selectedOrder.paymentStatus || 'pending'}</strong>
                 </p>
+                {selectedOrder.paymentGatewayPaymentId && (
+                  <p className="text-[11px] font-mono text-emerald-700">
+                    Razorpay Payment ID: {selectedOrder.paymentGatewayPaymentId}
+                    {selectedOrder.paidAt ? ` • Paid ${new Date(selectedOrder.paidAt).toLocaleString('en-IN')}` : ''}
+                  </p>
+                )}
               </div>
 
               <div className="p-3.5 rounded-2xl bg-[#FAF9F6] border border-[#e7e0d8] space-y-1">
@@ -262,14 +291,17 @@ export const OrdersManagementSection: React.FC<OrdersManagementSectionProps> = (
                     onChange={(e) => setTargetOverrideStatus(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold text-xs"
                   >
-                    <option value="order_placed">Order Placed</option>
+                    <option value="pending_payment">Pending Payment</option>
+                    <option value="confirmed">Confirmed (Paid)</option>
                     <option value="awaiting_maker_acceptance">Awaiting Maker Acceptance</option>
                     <option value="accepted">Accepted by Maker</option>
+                    <option value="processing">Processing</option>
                     <option value="in_production">In Production</option>
                     <option value="quality_check">Quality Check</option>
                     <option value="ready_to_pack">Ready to Pack</option>
                     <option value="packed">Packed</option>
                     <option value="ready_to_ship">Ready to Ship</option>
+                    <option value="shipped">Shipped</option>
                     <option value="shipment_booked">Shipment Booked</option>
                     <option value="picked_up">Picked Up</option>
                     <option value="in_transit">In Transit</option>

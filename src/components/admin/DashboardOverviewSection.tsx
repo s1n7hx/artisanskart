@@ -54,7 +54,7 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
     {
       label: 'Total Revenue',
       value: metrics ? `${currencySymbol}${Math.round(metrics.totalRevenue).toLocaleString('en-IN')}` : '—',
-      sub: `${metrics?.totalOrders ?? 0} total orders`,
+      sub: `${metrics?.paidOrders ?? metrics?.totalOrders ?? 0} verified paid orders`,
       icon: TrendingUp,
       color: 'bg-[#C85A32]/10 text-[#C85A32]',
       target: 'orders' as AdminPermissionKey,

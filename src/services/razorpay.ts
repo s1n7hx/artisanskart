@@ -6,10 +6,52 @@
  * No simulated modals or free-order bypasses are permitted.
  */
 
+import { supabase } from './supabase';
+
 declare global {
   interface Window {
     Razorpay?: any;
   }
+}
+
+let sdkLoadPromise: Promise<void> | null = null;
+
+export function preloadRazorpaySdk(): Promise<void> {
+  if (typeof window === 'undefined') return Promise.resolve();
+  if (typeof window.Razorpay !== 'undefined') return Promise.resolve();
+  if (sdkLoadPromise) return sdkLoadPromise;
+
+  sdkLoadPromise = new Promise<void>((resolve, reject) => {
+    const existingScript = document.querySelector('script[src*="checkout.razorpay.com"]') as HTMLScriptElement | null;
+    if (existingScript) {
+      if (typeof window.Razorpay !== 'undefined') {
+        resolve();
+        return;
+      }
+      existingScript.addEventListener('load', () => resolve(), { once: true });
+      existingScript.addEventListener(
+        'error',
+        () => {
+          sdkLoadPromise = null;
+          reject(new Error('Razorpay SDK failed to load'));
+        },
+        { once: true }
+      );
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      sdkLoadPromise = null;
+      reject(new Error('Razorpay SDK could not be loaded'));
+    };
+    document.body.appendChild(script);
+  });
+
+  return sdkLoadPromise;
 }
 
 export interface RazorpayPaymentOptions {
@@ -18,6 +60,9 @@ export interface RazorpayPaymentOptions {
   customerName?: string;
   customerEmail?: string;
   customerPhone?: string;
+  shippingAddress?: Record<string, any>;
+  pickupPincode?: string;
+  courierName?: string;
   description?: string;
   notes?: Record<string, string>;
   items?: any[];
@@ -25,14 +70,16 @@ export interface RazorpayPaymentOptions {
   shippingFee?: number;
   userEmail?: string;
   userRole?: string;
+  onOrderInitialized?: (order: any, orderNumber: string) => void;
   onSuccess: (paymentResult: {
     razorpayOrderId: string;
     razorpayPaymentId: string;
     razorpaySignature: string;
     order?: any;
+    orderNumber?: string;
   }) => void;
-  onFailure?: (error: any) => void;
-  onDismiss?: () => void;
+  onFailure?: (error: any, orderNumber?: string) => void;
+  onDismiss?: (orderNumber?: string) => void;
 }
 
 export async function initiateRazorpayPayment(options: RazorpayPaymentOptions): Promise<void> {
@@ -40,12 +87,24 @@ export async function initiateRazorpayPayment(options: RazorpayPaymentOptions): 
     throw new Error('Invalid payable amount. Verified online payment of at least ₹1 is required.');
   }
 
-  // 1. Create order on the server
+  // Kick off SDK script load in parallel with /api/payment/create-order
+  const sdkPromise = preloadRazorpaySdk();
+
+  let accessToken: string | undefined;
+  try {
+    const sessionRes = await supabase.auth.getSession();
+    accessToken = sessionRes?.data?.session?.access_token;
+  } catch {}
+
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (accessToken) headers['Authorization'] = `Bearer ${accessToken}`;
+
+  // 1. Single fast server round-trip: computes authoritative pricing, creates Razorpay order, and saves PENDING_PAYMENT order
   let response: Response;
   try {
     response = await fetch('/api/payment/create-order', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         amount: options.amount,
         orderNumber: options.orderNumber,
@@ -53,10 +112,16 @@ export async function initiateRazorpayPayment(options: RazorpayPaymentOptions): 
         items: options.items,
         couponCode: options.couponCode,
         shippingFee: options.shippingFee,
+        customerName: options.customerName,
+        customerEmail: options.customerEmail,
+        customerPhone: options.customerPhone,
+        shippingAddress: options.shippingAddress,
+        pickupPincode: options.pickupPincode,
+        courierName: options.courierName,
         userEmail: options.userEmail || options.customerEmail,
         userRole: options.userRole,
         notes: {
-          order_number: options.orderNumber || '',
+          ...(options.orderNumber ? { order_number: options.orderNumber } : {}),
           ...(options.notes || {}),
         },
       }),
@@ -88,7 +153,12 @@ export async function initiateRazorpayPayment(options: RazorpayPaymentOptions): 
   }
 
   const orderId = orderData.orderId || orderData.id;
+  const resolvedOrderNumber = String(orderData.orderNumber || options.orderNumber || '').trim();
   const { amount, currency, keyId: serverKeyId, gateway } = orderData;
+
+  if (options.onOrderInitialized && orderData.order) {
+    options.onOrderInitialized(orderData.order, resolvedOrderNumber);
+  }
 
   const rawKey =
     serverKeyId ||
@@ -101,25 +171,11 @@ export async function initiateRazorpayPayment(options: RazorpayPaymentOptions): 
     throw new Error('Payment gateway could not initialize a verified Razorpay order. Please contact support.');
   }
 
-  // 2. Load official Razorpay Checkout script
-  if (typeof window.Razorpay === 'undefined') {
-    await new Promise<void>((resolve, reject) => {
-      const existingScript = document.querySelector('script[src*="checkout.razorpay.com"]');
-      if (existingScript) {
-        existingScript.addEventListener('load', () => resolve());
-        existingScript.addEventListener('error', () => reject(new Error('Razorpay SDK failed to load')));
-        return;
-      }
-      const script = document.createElement('script');
-      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-      script.async = true;
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error('Razorpay SDK could not be loaded'));
-      document.body.appendChild(script);
-    });
-  }
+  // 2. Ensure SDK is ready before invoking modal
+  await sdkPromise;
 
-  // 3. Configure and open Razorpay checkout modal
+  // 3. Configure and open Razorpay checkout modal immediately
+  let paymentHandled = false;
   const rzpOptions = {
     key: effectiveKeyId,
     amount,
@@ -138,25 +194,38 @@ export async function initiateRazorpayPayment(options: RazorpayPaymentOptions): 
     },
     modal: {
       ondismiss: () => {
+        if (!paymentHandled && (resolvedOrderNumber || orderId)) {
+          fetch('/api/payment/record-pending', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              orderNumber: resolvedOrderNumber,
+              razorpayOrderId: orderId,
+            }),
+            keepalive: true,
+          }).catch(() => {});
+        }
         if (options.onDismiss) {
-          options.onDismiss();
+          options.onDismiss(resolvedOrderNumber);
         }
       },
     },
     handler: async (paymentResponse: any) => {
+      paymentHandled = true;
       try {
         const verifyRes = await fetch('/api/payment/verify', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             razorpayOrderId: paymentResponse.razorpay_order_id,
             razorpayPaymentId: paymentResponse.razorpay_payment_id,
             razorpaySignature: paymentResponse.razorpay_signature,
-            orderNumber: options.orderNumber,
+            orderNumber: resolvedOrderNumber,
             items: options.items,
             customerName: options.customerName,
             customerEmail: options.customerEmail,
             customerPhone: options.customerPhone,
+            shippingAddress: options.shippingAddress,
             shippingFee: options.shippingFee,
             couponCode: options.couponCode,
           }),
@@ -169,13 +238,14 @@ export async function initiateRazorpayPayment(options: RazorpayPaymentOptions): 
             razorpayPaymentId: paymentResponse.razorpay_payment_id,
             razorpaySignature: paymentResponse.razorpay_signature,
             order: verifyData.order,
+            orderNumber: resolvedOrderNumber,
           });
         } else {
           throw new Error(verifyData.error || 'Payment signature verification failed.');
         }
       } catch (err) {
         if (options.onFailure) {
-          options.onFailure(err);
+          options.onFailure(err, resolvedOrderNumber);
         }
       }
     },
@@ -183,17 +253,20 @@ export async function initiateRazorpayPayment(options: RazorpayPaymentOptions): 
 
   const rzpInstance = new window.Razorpay(rzpOptions);
   rzpInstance.on('payment.failed', function (resp: any) {
+    paymentHandled = true;
     fetch('/api/payment/record-failure', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        orderNumber: options.orderNumber,
+        orderNumber: resolvedOrderNumber,
+        razorpayOrderId: orderId,
         error: resp.error,
       }),
+      keepalive: true,
     }).catch(() => {});
 
     if (options.onFailure) {
-      options.onFailure(resp.error || new Error('Payment attempt failed.'));
+      options.onFailure(resp.error || new Error('Payment attempt failed.'), resolvedOrderNumber);
     }
   });
   rzpInstance.open();
